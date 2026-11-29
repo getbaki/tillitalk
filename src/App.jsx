@@ -1,3 +1,4 @@
+import recordedAudio from './recordedAudio.json';
 import { supabase } from './supabase';
 import './TilliTalkFun.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -61,7 +62,25 @@ async function dbGet(key){const db=await openDb();return new Promise((resolve,re
 async function dbDelete(key){const db=await openDb();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(key);tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};});}
 function shuffle(arr){const a=[...arr];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 
+let activeRecording = null;
+function stopVoice() {
+  if (activeRecording) { activeRecording.pause(); activeRecording = null; }
+  window.speechSynthesis?.cancel();
+}
 function say(text, language = 'en', volume = 1) {
+  stopVoice();
+  const key = text.replace(/’/g, "'").toLowerCase().replace(/[^\p{L}\p{N}_\s']/gu, '').trim();
+  const path = language === 'en' && Object.hasOwn(recordedAudio, key) ? recordedAudio[key] : null;
+  if (path) {
+    const audio = new Audio(path);
+    activeRecording = audio;
+    audio.volume = Math.max(0, Math.min(1, volume));
+    const clear = () => { if (activeRecording === audio) activeRecording = null; };
+    audio.onended = clear;
+    audio.onerror = clear;
+    audio.play().catch(clear);
+    return;
+  }
   if (!('speechSynthesis' in window)) return;
 
   const speechLanguages = {
@@ -80,7 +99,7 @@ function say(text, language = 'en', volume = 1) {
     ru: 'ru-RU'
   };
 
-  window.speechSynthesis.cancel();
+  stopVoice();
 
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = speechLanguages[language] || 'en-GB';
@@ -208,7 +227,7 @@ export default function App(){
   }
   function toggleMute() {
     setVoiceMuted(previous => {
-      if (!previous) window.speechSynthesis?.cancel();
+      if (!previous) stopVoice();
       return !previous;
     });
   }
@@ -670,7 +689,7 @@ useEffect(() => {
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('pagehide',tick);tick();};
   },[activeChildId,page,!!current,parentMilestone]);
   useEffect(()=>{
-    if(dailyBlocked && page==='play'){window.speechSynthesis?.cancel();setCelebration('');setHintVisible(false);setPage('break');}
+    if(dailyBlocked && page==='play'){stopVoice();setCelebration('');setHintVisible(false);setPage('break');}
   },[dailyBlocked,page]);
   function allowExtra(){const r=dailyRecord(activeChildId);r.extra+=15*60000;saveDaily(activeChildId,r);setDaily(r);setBreakUnlocked(false);setBreakAnswer('');setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage('home');}
   const stats=levelStats(plan,childOutcomes);
@@ -681,7 +700,7 @@ useEffect(() => {
     if(!activeChildId||!plan.length||parentMilestone||childProgress[learnerLanguage]?.milestone85Seen)return;
     if(masteryReached){
       setParentMilestone(true);setParentUnlocked(false);setParentGateAnswer('');
-      window.speechSynthesis?.cancel();
+      stopVoice();
     }
   },[activeChildId,plan,progress,learnerLanguage,parentMilestone]);
   useEffect(() => {
@@ -701,7 +720,7 @@ useEffect(() => {
 
   return () => {
     clearTimeout(timer);
-    window.speechSynthesis?.cancel();
+    stopVoice();
   };
 }, [page, step, plan, learnerLanguage, dailyBlocked, parentMilestone]);
 
@@ -739,7 +758,7 @@ useEffect(() => {
     const audio=musicRef.current;
     if(!audio)return;
     const allowed=()=>musicOn&&!intro&&!document.hidden&&['home','profiles','play'].includes(page)&&!parentMilestone&&(page!=='play'||!dailyBlocked);
-    const targetVolume=()=>page==='play'?((window.speechSynthesis?.speaking||window.speechSynthesis?.pending)?0.025:0.09):0.20;
+    const targetVolume=()=>page==='play'?((activeRecording||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)?0.025:0.09):0.20;
     if(audio.paused)audio.volume=targetVolume();
     const update=()=>{if(!allowed()){audio.pause();return;}if(audio.paused)audio.play().catch(()=>{});};
     const tick=setInterval(()=>{
@@ -837,7 +856,7 @@ return <div className="app">
           </div>
           {showSound&&<div style={{display:'flex',gap:10,alignItems:'center',justifyContent:'flex-end',flexWrap:'wrap'}}>
             <button onClick={toggleMute}>{voiceMuted?'Unmute':'Mute'}</button>
-            <label>Volume <input type="range" min="0" max="100" step="5" value={Math.round(voiceVolume*100)} onChange={e=>{const v=Number(e.target.value)/100;setVoiceVolume(v);if(!v)window.speechSynthesis?.cancel();}}/></label>
+            <label>Volume <input type="range" min="0" max="100" step="5" value={Math.round(voiceVolume*100)} onChange={e=>{const v=Number(e.target.value)/100;setVoiceVolume(v);if(!v)stopVoice();}}/></label>
           </div>}
           {remaining>0&&remaining<=WARNING_MINUTES*60000&&<p className="hint" role="status">🌙 Almost time for a little break!</p>}
           {parentMilestone ? (
@@ -901,7 +920,7 @@ return <div className="app">
                 <div className="actions">
                   <button type="button" onClick={() => {setHintVisible(true);setUsedHint(true);}} disabled={correct}>💡 Hint</button>
                   <button type="button" onClick={() => {
-                    window.speechSynthesis?.cancel();
+                    stopVoice();
                     recordOutcome('skip');
                     resetQuestionState();
                     setStep(s => s + 1);
@@ -909,7 +928,7 @@ return <div className="app">
                   <button onClick={() => { setPicked([]); setChecked(false); }}>Clear</button>
                   {correct ? (
                     <button className="primary" onClick={() => {
-                      window.speechSynthesis?.cancel();
+                      stopVoice();
                       setStep(s => s + 1);
                       resetQuestionState();
                     }}>Next ➜</button>
