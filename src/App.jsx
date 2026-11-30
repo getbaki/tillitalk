@@ -1,3 +1,4 @@
+import demoLessons from './demoLessons.json';
 import recordedAudio from './recordedAudio.json';
 import { supabase } from './supabase';
 import './TilliTalkFun.css';
@@ -150,13 +151,14 @@ const tryAgainMessages = [
 function newQuestion(){return {id:id(),question:'',answer:'',distractors:''};}
 function makePlan(items){const queues=shuffle(items.filter(x=>x.questions?.some(q=>q.question.trim()&&q.answer.trim()))).map(item=>({item,questions:shuffle(item.questions.filter(q=>q.question.trim()&&q.answer.trim()))}));const plan=[];while(queues.some(x=>x.questions.length)){for(const q of queues){const count=Math.min(q.questions.length,Math.random()<.5?1:2);for(let i=0;i<count;i++)plan.push({mediaId:q.item.id,question:q.questions.shift()});}}return plan;}
 // Production daily learning allowance.
-const DAILY_MINUTES = 60;
+const FULL_ACCESS = import.meta.env.DEV && import.meta.env.VITE_TILLITALK_TEST_FULL === 'true';
+const DAILY_MINUTES = FULL_ACCESS ? 60 : 5;
 const WARNING_MINUTES = 5;
 const DAILY_KEY = 'tillitalk-daily-learning-v1';
 function localDay(){const d=new Date();return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;}
-function dailyRecord(child){const r=readSaved(DAILY_KEY,{})[child];return r?.day===localDay()?r:{day:localDay(),used:0,extra:0};}
-function saveDaily(child,r){const all=readSaved(DAILY_KEY,{});all[child]=r;localStorage.setItem(DAILY_KEY,JSON.stringify(all));}
-function remainingDaily(r){return Math.max(0,DAILY_MINUTES*60000+r.extra-r.used);}
+function dailyRecord(child){child=FULL_ACCESS?child:'demo-device';const r=readSaved(DAILY_KEY,{})[child];return r?.day===localDay()?r:{day:localDay(),used:0,extra:0};}
+function saveDaily(child,r){child=FULL_ACCESS?child:'demo-device';const all=readSaved(DAILY_KEY,{});all[child]=r;localStorage.setItem(DAILY_KEY,JSON.stringify(all));}
+function remainingDaily(r){return Math.max(0,DAILY_MINUTES*60000+(FULL_ACCESS?r.extra:0)-r.used);}
 // Silent analogue countdown, driven by the existing daily allowance.
 function DailyClock({remaining, allowance}){
   const fraction=Math.max(0,Math.min(1,remaining/Math.max(1,allowance)));
@@ -293,7 +295,7 @@ const languages = [
     const child={id:id(),name,avatar:newChildAvatar};
     setProfiles(old=>[...old,child]);setActiveChildId(child.id);setNewChildName('');
   }
-  function recordOutcome(outcome){
+  function recordOutcome(outcome){if(!FULL_ACCESS)return;
     if(!activeChildId||!current)return;
     const key=questionKey(current);
     setProgress(old=>{
@@ -303,7 +305,7 @@ const languages = [
       return {...old,[activeChildId]:{...child,[learnerLanguage]:{...language,outcomes:{...language.outcomes,[key]:outcome}}}};
     });
   }
-  function saveRoundAnswer(){
+  function saveRoundAnswer(){if(!FULL_ACCESS)return;
     if(!activeChildId||!current)return;
     const key=questionKey(current);
     setProgress(old=>{
@@ -343,7 +345,7 @@ useEffect(() => {
   return () => clearTimeout(timer);
 }, [celebration]);
 
-  const all=useMemo(()=>[...sample,...library,...publishedLessons], [library,publishedLessons]);
+  const all=useMemo(()=>FULL_ACCESS?[...sample,...library,...publishedLessons]:demoLessons, [library,publishedLessons]);
   useEffect(()=>{localStorage.setItem(LIBRARY_KEY,JSON.stringify(library));},[library]);
   useEffect(()=>{let active=true;const made=[];(async()=>{const map={};for(const item of library){try{const blob=await dbGet(item.id);if(blob){const url=URL.createObjectURL(blob);made.push(url);map[item.id]=url;}}catch{}}if(active)setUrls(map);else made.forEach(URL.revokeObjectURL);})();return()=>{active=false;made.forEach(URL.revokeObjectURL);};},[library]);
   useEffect(()=>{
@@ -621,7 +623,7 @@ useEffect(() => {
     // Background refresh never replaces the active round.
     let cancelled=false;
     async function refresh(){
-      if(!navigator.onLine)return;
+      if(!FULL_ACCESS||!navigator.onLine)return;
       const base=await localLessons(learnerLanguage);
       if(!cancelled)syncPublishedLessons(learnerLanguage,base).catch(e=>console.warn('Lesson sync deferred',e));
     }
@@ -705,7 +707,7 @@ useEffect(() => {
   useEffect(()=>{
     if(dailyBlocked && page==='play'){stopVoice();setCelebration('');setHintVisible(false);setPage('break');}
   },[dailyBlocked,page]);
-  function allowExtra(){const r=dailyRecord(activeChildId);r.extra+=15*60000;saveDaily(activeChildId,r);setDaily(r);setBreakUnlocked(false);setBreakAnswer('');setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage('home');}
+  function allowExtra(){if(!FULL_ACCESS)return;const r=dailyRecord(activeChildId);r.extra+=15*60000;saveDaily(activeChildId,r);setDaily(r);setBreakUnlocked(false);setBreakAnswer('');setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage('home');}
   const stats=levelStats(plan,childOutcomes);
   // Real mastery: every unique question attempted, with at least 85% correct on first attempt.
   // milestone85Seen is separate from the earlier 5% test flag, so testers can verify it.
@@ -722,7 +724,7 @@ useEffect(() => {
     const timer = setTimeout(() => setHintVisible(false), 5000);
     return () => clearTimeout(timer);
   }, [hintVisible, step, plan]);
-  async function start(){if(!activeChildId){setPage('profiles');return;}if(remainingDaily(dailyRecord(activeChildId))===0){setPage('break');return;}const lessons=await loadPublishedLessons()||[];const unique=new Map();for(const entry of makePlan([...sample,...library,...lessons]))unique.set(questionKey(entry),entry);const p=[...unique.values()];if(!p.length)return;const done=childProgress[learnerLanguage]?.roundCorrect||{};const completed=p.filter(q=>done[questionKey(q)]);const pending=p.filter(q=>!done[questionKey(q)]);if(!pending.length){resetRound();setPlan(p);setStep(0);}else{setPlan([...completed,...pending]);setStep(completed.length);}setPicked([]);setChecked(false);resetQuestionState();setWordOrder([]);setPage('play');}
+  async function start(){if(!activeChildId){setPage('profiles');return;}if(remainingDaily(dailyRecord(activeChildId))===0){setPage('break');return;}const lessons=FULL_ACCESS?(await loadPublishedLessons()||[]):demoLessons;const unique=new Map();for(const entry of makePlan(FULL_ACCESS?[...sample,...library,...lessons]:lessons))unique.set(questionKey(entry),entry);const p=[...unique.values()];if(!p.length)return;const done=FULL_ACCESS?(childProgress[learnerLanguage]?.roundCorrect||{}):{};const completed=p.filter(q=>done[questionKey(q)]);const pending=p.filter(q=>!done[questionKey(q)]);if(!pending.length){resetRound();setPlan(p);setStep(0);}else{setPlan([...completed,...pending]);setStep(completed.length);}setPicked([]);setChecked(false);resetQuestionState();setWordOrder([]);setPage('play');}
   useEffect(()=>{if(!current)return;const words=current.question.answer.trim().split(/\s+/).filter(Boolean).map((word,i)=>({id:`a${i}`,word}));const extra=current.question.distractors.split(',').map(x=>x.trim()).filter(Boolean).map((word,i)=>({id:`e${i}`,word}));setWordOrder(shuffle([...words,...extra]));},[step,plan]);
   
 useEffect(() => {
@@ -829,7 +831,7 @@ return <div className="app">
       className="tillitalk-brand-logo"
     />
   </button>
- <span style={{background:"#eee3fa",color:"#7952a3",borderRadius:20,padding:"5px 10px",fontWeight:700,fontSize:14,whiteSpace:"nowrap"}}>Level 1</span>
+ <span style={{background:"#eee3fa",color:"#7952a3",borderRadius:20,padding:"5px 10px",fontWeight:700,fontSize:14,whiteSpace:"nowrap"}}>{FULL_ACCESS?'Level 1':'Free demo'}</span>
  <nav>
   {activeChild && ['home','play','break'].includes(page) && <DailyClock remaining={remaining} allowance={DAILY_MINUTES*60000+dailyRecord(activeChildId).extra}/>}
   <button onClick={()=>setPage('home')}>Home</button>
@@ -852,11 +854,11 @@ return <div className="app">
         <button className="primary" type="button" disabled={!newChildName.trim()} onClick={()=>{addChild();setPage('home');}}>Add child</button>
         <button type="button" onClick={()=>setPage('home')}>Back home</button>
       </section>}
-      {page==='home'&&<section className="hero"><div className="hero-emoji">🐶 💬 🌟</div><h1>Let's talk!</h1><p>Look, listen, and make sentences with words.</p><div className="language-picker"><label>Learning language <select value={learnerLanguage} onChange={e=>setLearnerLanguage(e.target.value)}>{languages.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label></div><div style={{margin:'14px 0'}}><button type="button" onClick={()=>setPage('profiles')}>{activeChild?`${activeChild.avatar} ${activeChild.name} · Switch child`:'🐻 Choose or add a child'}</button></div><button className="primary big" disabled={publicLoading} onClick={start}>{publicLoading?'Loading lessons…':'▶ Start learning'}</button>{publicError&&<p className="hint" role="status">{publicError}</p>}<div className="hint">Questions switch pictures after 1–2 turns, then revisit earlier pictures.</div></section>}
+      {page==='home'&&<section className="hero"><div className="hero-emoji">🐶 💬 🌟</div><h1>Let's talk!</h1><p>Look, listen, and make sentences with words.</p><div className="language-picker" hidden={!FULL_ACCESS}><label>Learning language <select value={learnerLanguage} onChange={e=>setLearnerLanguage(e.target.value)}>{languages.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label></div><div style={{margin:'14px 0'}}><button type="button" onClick={()=>setPage('profiles')}>{activeChild?`${activeChild.avatar} ${activeChild.name} · Switch child`:'🐻 Choose or add a child'}</button></div><button className="primary big" disabled={publicLoading} onClick={start}>{publicLoading?'Loading lessons…':'▶ Start learning'}</button>{publicError&&<p className="hint" role="status">{publicError}</p>}<div className="hint">{FULL_ACCESS?"Questions switch pictures after 1–2 turns, then revisit earlier pictures.":"Enjoy five minutes of free learning every day."}</div>{!FULL_ACCESS&&<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button>}</section>}
       {page==='break'&&<section className="hero" style={{maxWidth:580,margin:'auto'}}>
-        <div className="hero-emoji">🦊 🌙 ⭐</div><h1>Time for a little break!</h1>
+        <div className="hero-emoji">🦊 🌙 ⭐</div><h1>{FULL_ACCESS?'Time for a little break!':'Your five minutes are up for today'}</h1>
         <p>Wonderful learning today! Rest your eyes and stretch your legs.</p><p>⭐ Your learning progress is saved.</p>
-        {!dailyBlocked?<button className="primary" onClick={()=>setPage('home')}>Back to learning</button>:<>
+        {!FULL_ACCESS?<><p>Come back tomorrow, or ask a grown-up to purchase the full app.</p><button className="primary" onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button></>:!dailyBlocked?<button className="primary" onClick={()=>setPage('home')}>Back to learning</button>:<>
           <p>Come back tomorrow, or ask a grown-up.</p>
           {!breakUnlocked?<form onSubmit={e=>{e.preventDefault();if(Number(breakAnswer)===breakGate.a+breakGate.b)setBreakUnlocked(true);else setBreakAnswer('');}}>
             <label>Grown-ups only 🔒 What is {breakGate.a} + {breakGate.b}?<input type="number" value={breakAnswer} onChange={e=>setBreakAnswer(e.target.value)}/></label><button type="submit">Continue</button>
@@ -864,6 +866,7 @@ return <div className="app">
         </>}
         <button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('home');}}>Home</button>
       </section>}
+      {page==='purchase'&&!FULL_ACCESS&&<section className="hero"><h1>Unlock Level 1</h1>{!breakUnlocked?<form onSubmit={e=>{e.preventDefault();if(Number(breakAnswer)===breakGate.a+breakGate.b)setBreakUnlocked(true);else setBreakAnswer('');}}><label>Grown-ups only: What is {breakGate.a} + {breakGate.b}?<input type="number" value={breakAnswer} onChange={e=>setBreakAnswer(e.target.value)}/></label><button type="submit">Continue</button></form>:<><p>One-time purchase. Enjoy 60 minutes of learning daily.</p><p>Purchases are not available in this test build.</p></>}<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('home');}}>Home</button></section>}
       {page === 'play' && !dailyBlocked && (
         <section className="play-area">
           <div style={{display:'flex',justifyContent:'flex-end',gap:8}}>
