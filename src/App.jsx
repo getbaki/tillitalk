@@ -303,6 +303,20 @@ const languages = [
       return {...old,[activeChildId]:{...child,[learnerLanguage]:{...language,outcomes:{...language.outcomes,[key]:outcome}}}};
     });
   }
+  function saveRoundAnswer(){
+    if(!activeChildId||!current)return;
+    const key=questionKey(current);
+    setProgress(old=>{
+      const child=old[activeChildId]||{}, language=child[learnerLanguage]||{};
+      return {...old,[activeChildId]:{...child,[learnerLanguage]:{...language,roundCorrect:{...language.roundCorrect,[key]:true}}}};
+    });
+  }
+  function resetRound(){
+    setProgress(old=>{
+      const child=old[activeChildId]||{}, language=child[learnerLanguage]||{};
+      return {...old,[activeChildId]:{...child,[learnerLanguage]:{...language,roundCorrect:{}}}};
+    });
+  }
   function resetQuestionState(){setPicked([]);setChecked(false);setHintVisible(false);setUsedHint(false);setFirstAttemptMade(false);}
   function closeMilestone(){
     setProgress(old=>{
@@ -695,7 +709,7 @@ useEffect(() => {
   const stats=levelStats(plan,childOutcomes);
   // Real mastery: every unique question attempted, with at least 85% correct on first attempt.
   // milestone85Seen is separate from the earlier 5% test flag, so testers can verify it.
-  const masteryReached=stats.total>0 && stats.attempted===stats.total && stats.firstCorrect/stats.total>=0.85;
+  const masteryReached=false && stats.total>0 && stats.attempted===stats.total && stats.firstCorrect/stats.total>=0.85;
   useEffect(()=>{
     if(!activeChildId||!plan.length||parentMilestone||childProgress[learnerLanguage]?.milestone85Seen)return;
     if(masteryReached){
@@ -708,7 +722,7 @@ useEffect(() => {
     const timer = setTimeout(() => setHintVisible(false), 5000);
     return () => clearTimeout(timer);
   }, [hintVisible, step, plan]);
-  async function start(){if(!activeChildId){setPage('profiles');return;}if(remainingDaily(dailyRecord(activeChildId))===0){setPage('break');return;}const lessons=await loadPublishedLessons()||[];const p=makePlan([...sample,...library,...lessons]);if(!p.length)return;setPlan(p);setStep(0);setPicked([]);setChecked(false);resetQuestionState();setWordOrder([]);setPage('play');}
+  async function start(){if(!activeChildId){setPage('profiles');return;}if(remainingDaily(dailyRecord(activeChildId))===0){setPage('break');return;}const lessons=await loadPublishedLessons()||[];const unique=new Map();for(const entry of makePlan([...sample,...library,...lessons]))unique.set(questionKey(entry),entry);const p=[...unique.values()];if(!p.length)return;const done=childProgress[learnerLanguage]?.roundCorrect||{};const completed=p.filter(q=>done[questionKey(q)]);const pending=p.filter(q=>!done[questionKey(q)]);if(!pending.length){resetRound();setPlan(p);setStep(0);}else{setPlan([...completed,...pending]);setStep(completed.length);}setPicked([]);setChecked(false);resetQuestionState();setWordOrder([]);setPage('play');}
   useEffect(()=>{if(!current)return;const words=current.question.answer.trim().split(/\s+/).filter(Boolean).map((word,i)=>({id:`a${i}`,word}));const extra=current.question.distractors.split(',').map(x=>x.trim()).filter(Boolean).map((word,i)=>({id:`e${i}`,word}));setWordOrder(shuffle([...words,...extra]));},[step,plan]);
   
 useEffect(() => {
@@ -891,7 +905,7 @@ return <div className="app">
                 </div>
                 <div className="answer-zone" aria-label="Your answer" style={{minHeight:48}}>
                   {picked.length ? picked.map(x => (
-                    <button key={x.id} className="word selected" onClick={() => {
+                    <button key={x.id} className="word selected" disabled={correct} onClick={() => {
                       setPicked(p => p.filter(w => w.id !== x.id));
                       setChecked(false);
                     }}>{x.word}</button>
@@ -899,7 +913,7 @@ return <div className="app">
                 </div>
                 <div className="word-bank">
                   {wordOrder.filter(x => !picked.some(p => p.id === x.id)).map(x => (
-                    <button key={x.id} className="word" onClick={() => {
+                    <button key={x.id} className="word" disabled={correct} onClick={() => {
                       setPicked(p => [...p, x]);
                       setChecked(false);
                       speak(x.word, learnerLanguage);
@@ -924,9 +938,9 @@ return <div className="app">
                     stopVoice();
                     recordOutcome('skip');
                     resetQuestionState();
-                    setStep(s => s + 1);
-                  }}>Skip ➜</button>
-                  <button onClick={() => { setPicked([]); setChecked(false); }}>Clear</button>
+                    setPlan(p => [...p.slice(0,step),...p.slice(step+1),p[step]]);
+                  }} disabled={correct}>Skip ➜</button>
+                  <button disabled={correct} onClick={() => { setPicked([]); setChecked(false); }}>Clear</button>
                   {correct ? (
                     <button className="primary" onClick={() => {
                       stopVoice();
@@ -940,6 +954,7 @@ return <div className="app">
                       setChecked(true);
                       if (!firstAttemptMade) {recordOutcome(isCorrect && !usedHint ? 'correct' : usedHint ? 'hint' : 'wrong');setFirstAttemptMade(true);}
                       if (isCorrect) {
+                        saveRoundAnswer();
                         const nextCount = correctCount + 1;
                         setCorrectCount(nextCount);
                         if (nextCount % 29 === 0) {setStars(0);setCelebration('fox');}
