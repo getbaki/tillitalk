@@ -324,7 +324,7 @@ useEffect(() => {
 
   const timer = setTimeout(() => {
     setCelebration('');
-  }, celebration === 'fox' ? 5000 : celebration === 'band' ? 17000 : celebration === 'streamers' ? 8000 : 5000);
+  }, celebration === 'fox' ? 5000 : celebration === 'streamers' ? 6100 : 5000);
 
   return () => clearTimeout(timer);
 }, [celebration]);
@@ -734,7 +734,7 @@ useEffect(() => {
     let active=true;
     const previousOverflow=document.body.style.overflow;
     document.body.style.overflow='hidden';
-    const t=setTimeout(()=>setIntro(false),12000);
+    const t=setTimeout(()=>setIntro(false),6250);
     const unlockIntro=()=>{
       if(!active||!video||!musicOn)return;
       video.muted=false;
@@ -748,7 +748,7 @@ useEffect(() => {
       video.play().catch(()=>{
         if(!active)return;
         video.muted=true;
-        video.play().catch(()=>{if(active)setIntro(false);});
+        video.play().catch(()=>{});
       });
     }
     return()=>{active=false;clearTimeout(t);document.removeEventListener('pointerup',unlockIntro,true);document.removeEventListener('click',unlockIntro,true);document.removeEventListener('keydown',unlockIntro,true);document.body.style.overflow=previousOverflow;};
@@ -780,10 +780,11 @@ useEffect(() => {
 return <div className="app">
   <audio ref={musicRef} src="/TilliTalk-Woodland-Loop.ogg" loop preload="auto" />
   {intro&&<div className="tt-intro" role="dialog" aria-label="Welcome to TilliTalk">
-    <video ref={introRef} src="/TilliTalk-Transparent-Intro.webm" autoPlay playsInline onTimeUpdate={e=>{const title=e.currentTarget.nextElementSibling;if(title)title.style.opacity=String(Math.min(1,Math.max(0,(e.currentTarget.currentTime-3.5)/0.7)));}} onEnded={()=>setIntro(false)} onError={()=>setIntro(false)} />
+    <audio ref={introRef} src="/animations/intro.ogg" preload="auto" />
+    <img className="tt-intro-animation" src="/animations/intro.webp" alt="" onError={()=>setIntro(false)} />
     <div className="tt-intro-title" aria-hidden="true">TilliTalk</div>
   </div>}
-  {page==='play'&&stars>0&&!parentMilestone&&<video key={stars} className="tt-star-sprinkles" src="/TilliTalk-Star-Sprinkles-v2.webm" style={{width:'min(82vw, 1000px)',maxHeight:'58vh',top:'15%'}} autoPlay muted playsInline aria-hidden="true" onEnded={()=>setStars(0)} onError={()=>setStars(0)} />}
+  {page==='play'&&stars>0&&!parentMilestone&&<img key={stars} className="tt-star-sprinkles" src="/animations/stars.webp" style={{width:'min(82vw, 1000px)',maxHeight:'58vh',top:'15%'}} alt="" aria-hidden="true" onError={()=>setStars(0)} />}
 
   {page === 'play' && celebration === 'streamers-fallback' && (
     <div className="streamer-celebration" aria-label="Celebration!" role="status">
@@ -797,9 +798,9 @@ return <div className="app">
   )}
 
  
-{page === 'play' && (['band','fox','streamers'].includes(celebration)) && (
-  <div role="status" aria-label={celebration === 'fox' ? 'Tilly dances for you!' : celebration === 'band' ? 'Hooray! The animal marching band!' : 'Hooray! You are a star!'} style={{position:'fixed',inset:0,zIndex:9999,display:'flex',alignItems:'center',justifyContent:'center',pointerEvents:'auto',background:'transparent'}}>
-    <video key={celebration} src={celebration === 'fox' ? '/TilliTalk-fox-transparent%20(1).webm' : celebration === 'band' ? '/TilliTalk-Parade-Transparent.webm' : '/TilliTalk-Streamers-Transparent.webm'} autoPlay muted playsInline onEnded={()=>setCelebration('')} onError={()=>setCelebration('streamers-fallback')} style={{width:celebration === 'fox' ? 'min(65vw, 480px)' : 'min(95vw, 960px)',maxHeight:'80vh',objectFit:'contain',pointerEvents:'none'}} />
+{page === 'play' && (['fox','streamers'].includes(celebration)) && (
+  <div role="status" aria-label={celebration === 'fox' ? 'Tilly dances for you!' : 'Hooray! You are a star!'} style={{position:'fixed',inset:0,zIndex:9999,display:'flex',alignItems:'center',justifyContent:'center',pointerEvents:'auto',background:'transparent'}}>
+    <img key={celebration} src={celebration === 'fox' ? '/animations/fox.webp' : '/animations/streamers.webp'} alt="" onError={()=>setCelebration('streamers-fallback')} style={{width:celebration === 'fox' ? 'min(65vw, 480px)' : 'min(95vw, 960px)',maxHeight:'80vh',objectFit:'contain',pointerEvents:'none'}} />
     <button type="button" onClick={()=>setCelebration('')} style={{position:'absolute',right:16,bottom:16}}>Continue ➜</button>
   </div>
 )}
@@ -941,10 +942,9 @@ return <div className="app">
                       if (isCorrect) {
                         const nextCount = correctCount + 1;
                         setCorrectCount(nextCount);
-                        setStars(Date.now());
-                        if (nextCount % 27 === 0) setCelebration('fox');
-                        else if (nextCount % 9 === 0) setCelebration('band');
-                        else if (nextCount % 3 === 0) setCelebration('streamers');
+                        if (nextCount % 29 === 0) {setStars(0);setCelebration('fox');}
+                        else if (nextCount % 9 === 0) {setStars(0);setCelebration('streamers');}
+                        else setStars(Date.now());
                         speak(current.question.answer, learnerLanguage);
                       }
                     }}>Check answer</button>
