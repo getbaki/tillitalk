@@ -826,7 +826,7 @@ return <div className="app">
     <img
       src="/tillitalk-logo.png"
       alt="TilliTalk"
-      style={{height:'64px',width:'auto',maxWidth:'100%',objectFit:'contain'}}
+      className="tillitalk-brand-logo"
     />
   </button>
  <span style={{background:"#eee3fa",color:"#7952a3",borderRadius:20,padding:"5px 10px",fontWeight:700,fontSize:14,whiteSpace:"nowrap"}}>Level 1</span>
