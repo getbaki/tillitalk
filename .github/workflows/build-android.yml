@@ -87,7 +87,7 @@ jobs:
 
               for name in ["ic_launcher", "ic_launcher_round"]:
                   icon = Image.new("RGBA", (size, size), "white")
-                  art = ImageOps.contain(source, (int(size * 0.78), int(size * 0.78)), Image.Resampling.LANCZOS)
+                  art = ImageOps.contain(source, (size, size), Image.Resampling.LANCZOS)
                   icon.alpha_composite(art, ((size-art.width)//2, (size-art.height)//2))
                   icon.convert("RGB").save(folder / f"{name}.png")
 
