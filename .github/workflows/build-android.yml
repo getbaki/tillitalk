@@ -62,6 +62,18 @@ jobs:
           fi
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
+      - name: Set minimum Android SDK to 24
+        run: |
+          python3 <<'PYSDK'
+          from pathlib import Path
+          import re
+          p = Path('android/variables.gradle')
+          s = p.read_text()
+          s, count = re.subn(r'(?m)^(\s*minSdkVersion\s*=\s*)\d+', r'\g<1>24', s)
+          assert count == 1, 'Expected exactly one minSdkVersion in variables.gradle'
+          p.write_text(s)
+          print('Minimum Android SDK set to 24')
+          PYSDK
       - name: Generate TilliTalk launcher icons
         run: |
           test -s public/TilliTalk-Launcher.png
