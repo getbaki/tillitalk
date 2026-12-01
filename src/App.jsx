@@ -151,14 +151,9 @@ const tryAgainMessages = [
 function newQuestion(){return {id:id(),question:'',answer:'',distractors:''};}
 function makePlan(items){const queues=shuffle(items.filter(x=>x.questions?.some(q=>q.question.trim()&&q.answer.trim()))).map(item=>({item,questions:shuffle(item.questions.filter(q=>q.question.trim()&&q.answer.trim()))}));const plan=[];while(queues.some(x=>x.questions.length)){for(const q of queues){const count=Math.min(q.questions.length,Math.random()<.5?1:2);for(let i=0;i<count;i++)plan.push({mediaId:q.item.id,question:q.questions.shift()});}}return plan;}
 // Production daily learning allowance.
-const FULL_ACCESS = import.meta.env.DEV && import.meta.env.VITE_TILLITALK_TEST_FULL === 'true';
-const DAILY_MINUTES = FULL_ACCESS ? 60 : 5;
 const WARNING_MINUTES = 5;
 const DAILY_KEY = 'tillitalk-daily-learning-v1';
 function localDay(){const d=new Date();return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;}
-function dailyRecord(child){child=FULL_ACCESS?child:'demo-device';const r=readSaved(DAILY_KEY,{})[child];return r?.day===localDay()?r:{day:localDay(),used:0,extra:0};}
-function saveDaily(child,r){child=FULL_ACCESS?child:'demo-device';const all=readSaved(DAILY_KEY,{});all[child]=r;localStorage.setItem(DAILY_KEY,JSON.stringify(all));}
-function remainingDaily(r){return Math.max(0,DAILY_MINUTES*60000+(FULL_ACCESS?r.extra:0)-r.used);}
 // Silent analogue countdown, driven by the existing daily allowance.
 function DailyClock({remaining, allowance}){
   const fraction=Math.max(0,Math.min(1,remaining/Math.max(1,allowance)));
@@ -191,6 +186,32 @@ function levelStats(plan, outcomes){
 
 function Media({item,src}){if(!src)return <div className="media-placeholder">🖼️ Add a picture or video</div>;return item.type==='video'?<video key={src} src={src} controls playsInline preload="metadata" className="lesson-media"/>:<img className="lesson-media" src={src} alt={item.title}/>;}
 export default function App(){
+  const billing=window.Capacitor?.Plugins?.TilliBilling;
+  const [owned,setOwned]=useState(false);
+  const [billingBusy,setBillingBusy]=useState(false);
+  const [billingMessage,setBillingMessage]=useState('');
+  const FULL_ACCESS=owned || (import.meta.env.DEV && import.meta.env.VITE_TILLITALK_TEST_FULL === 'true');
+  const DAILY_MINUTES=FULL_ACCESS?60:5;
+function dailyRecord(child){child=FULL_ACCESS?child:'demo-device';const r=readSaved(DAILY_KEY,{})[child];return r?.day===localDay()?r:{day:localDay(),used:0,extra:0};}
+function saveDaily(child,r){child=FULL_ACCESS?child:'demo-device';const all=readSaved(DAILY_KEY,{});all[child]=r;localStorage.setItem(DAILY_KEY,JSON.stringify(all));}
+function remainingDaily(r){return Math.max(0,DAILY_MINUTES*60000+(FULL_ACCESS?r.extra:0)-r.used);}
+
+  useEffect(()=>{
+    if(!billing)return;
+    let live=true;
+    const refresh=async()=>{try{const r=await billing.restore();if(live)setOwned(r.owned===true);}catch{}};
+    billing.cached().then(r=>{if(live)setOwned(r.owned===true);return refresh();}).catch(()=>{});
+    window.addEventListener('focus',refresh);window.addEventListener('online',refresh);
+    return()=>{live=false;window.removeEventListener('focus',refresh);window.removeEventListener('online',refresh);};
+  },[]);
+  async function purchase(action){
+    if(!billing){setBillingMessage('Purchases are available in the Google Play Android app.');return;}
+    setBillingBusy(true);setBillingMessage('');
+    try{const r=await billing[action]();setOwned(r.owned===true);setBillingMessage(r.message||'');if(r.owned){setPage('home');setBreakUnlocked(false);}}
+    catch{setBillingMessage('Google Play could not complete the request. Please try again.');}
+    finally{setBillingBusy(false);}
+  }
+
   const [intro,setIntro]=useState(true);
   const introRef=useRef(null);
   const musicRef=useRef(null);
@@ -345,7 +366,7 @@ useEffect(() => {
   return () => clearTimeout(timer);
 }, [celebration]);
 
-  const all=useMemo(()=>FULL_ACCESS?[...sample,...library,...publishedLessons]:demoLessons, [library,publishedLessons]);
+  const all=useMemo(()=>FULL_ACCESS?[...sample,...library,...publishedLessons]:demoLessons, [library,publishedLessons,FULL_ACCESS]);
   useEffect(()=>{localStorage.setItem(LIBRARY_KEY,JSON.stringify(library));},[library]);
   useEffect(()=>{let active=true;const made=[];(async()=>{const map={};for(const item of library){try{const blob=await dbGet(item.id);if(blob){const url=URL.createObjectURL(blob);made.push(url);map[item.id]=url;}}catch{}}if(active)setUrls(map);else made.forEach(URL.revokeObjectURL);})();return()=>{active=false;made.forEach(URL.revokeObjectURL);};},[library]);
   useEffect(()=>{
@@ -629,7 +650,7 @@ useEffect(() => {
     }
     refresh();window.addEventListener('online',refresh);window.addEventListener('focus',refresh);
     return()=>{cancelled=true;window.removeEventListener('online',refresh);window.removeEventListener('focus',refresh);};
-  },[page,learnerLanguage]);
+  },[page,learnerLanguage,FULL_ACCESS]);
   async function signIn(e){
     e.preventDefault();setAdminMessage('Signing in…');
     const {error}=await supabase.auth.signInWithPassword({email:email.trim(),password});
@@ -679,6 +700,7 @@ useEffect(() => {
   const correct=checked&&picked.length===answerWords.length&&picked.every((x,i)=>x.word===answerWords[i]);
   useEffect(() => { setHintVisible(false);setUsedHint(false);setFirstAttemptMade(false); }, [step, plan]);
   const [daily,setDaily]=useState(()=>dailyRecord(activeChildId));
+  useEffect(()=>{if(FULL_ACCESS&&page==='purchase')setPage('home');},[FULL_ACCESS,page]);
   const [breakAnswer,setBreakAnswer]=useState('');
   const [breakGate,setBreakGate]=useState(()=>({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)}));
   const [breakUnlocked,setBreakUnlocked]=useState(false);
@@ -688,7 +710,7 @@ useEffect(() => {
   useEffect(()=>{
     setDaily(dailyRecord(activeChildId));setBreakUnlocked(false);setBreakAnswer('');
     setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});
-  },[activeChildId]);
+  },[activeChildId,FULL_ACCESS]);
   useEffect(()=>{
     if(!activeChildId)return;
     let last=performance.now();
@@ -703,7 +725,7 @@ useEffect(() => {
     const timer=setInterval(tick,1000);
     document.addEventListener('visibilitychange',tick);window.addEventListener('pagehide',tick);
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('pagehide',tick);tick();};
-  },[activeChildId,page,!!current,parentMilestone]);
+  },[activeChildId,page,!!current,parentMilestone,FULL_ACCESS]);
   useEffect(()=>{
     if(dailyBlocked && page==='play'){stopVoice();setCelebration('');setHintVisible(false);setPage('break');}
   },[dailyBlocked,page]);
@@ -866,7 +888,7 @@ return <div className="app">
         </>}
         <button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('home');}}>Home</button>
       </section>}
-      {page==='purchase'&&!FULL_ACCESS&&<section className="hero"><h1>Unlock Level 1</h1>{!breakUnlocked?<form onSubmit={e=>{e.preventDefault();if(Number(breakAnswer)===breakGate.a+breakGate.b)setBreakUnlocked(true);else setBreakAnswer('');}}><label>Grown-ups only: What is {breakGate.a} + {breakGate.b}?<input type="number" value={breakAnswer} onChange={e=>setBreakAnswer(e.target.value)}/></label><button type="submit">Continue</button></form>:<><p>One-time purchase. Enjoy 60 minutes of learning daily.</p><p>Purchases are not available in this test build.</p></>}<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('home');}}>Home</button></section>}
+      {page==='purchase'&&!FULL_ACCESS&&<section className="hero"><h1>Unlock Level 1</h1>{!breakUnlocked?<form onSubmit={e=>{e.preventDefault();if(Number(breakAnswer)===breakGate.a+breakGate.b)setBreakUnlocked(true);else setBreakAnswer('');}}><label>Grown-ups only: What is {breakGate.a} + {breakGate.b}?<input type="number" value={breakAnswer} onChange={e=>setBreakAnswer(e.target.value)}/></label><button type="submit">Continue</button></form>:<><p>One-time purchase. Enjoy 60 minutes of learning daily.</p><button className="primary" disabled={billingBusy} onClick={()=>purchase('buy')}>Buy Level 1</button><button disabled={billingBusy} onClick={()=>purchase('restore')}>Restore purchase</button><p role="status">{billingBusy?'Connecting to Google Play…':billingMessage}</p></>}<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('home');}}>Home</button></section>}
       {page === 'play' && !dailyBlocked && (
         <section className="play-area">
           <div style={{display:'flex',justifyContent:'flex-end',gap:8}}>
