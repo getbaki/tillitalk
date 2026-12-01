@@ -40,7 +40,7 @@ jobs:
           set +o pipefail
           yes | "$MANAGER" --sdk_root="$SDK" --licenses
           set -o pipefail
-          "$MANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$MANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
@@ -62,7 +62,7 @@ jobs:
           fi
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
-      - name: Set minimum Android SDK to 24
+      - name: Set Android SDK versions and compatible Gradle tooling
         run: |
           python3 <<'PYSDK'
           from pathlib import Path
@@ -71,8 +71,19 @@ jobs:
           s = p.read_text()
           s, count = re.subn(r'(?m)^(\s*minSdkVersion\s*=\s*)\d+', r'\g<1>24', s)
           assert count == 1, 'Expected exactly one minSdkVersion in variables.gradle'
+          for name in ('compileSdkVersion', 'targetSdkVersion'):
+              s, count = re.subn(r'(?m)^(\s*' + name + r'\s*=\s*)\d+', r'\g<1>36', s)
+              assert count == 1, f'Expected exactly one {name}'
           p.write_text(s)
-          print('Minimum Android SDK set to 24')
+          p = Path('android/build.gradle')
+          s, count = re.subn(r'(com.android.tools.build:gradle:)\d+\.\d+\.\d+', r'\g<1>8.10.1', p.read_text())
+          assert count == 1, 'Expected one Android Gradle plugin version'
+          p.write_text(s)
+          p = Path('android/gradle/wrapper/gradle-wrapper.properties')
+          s, count = re.subn(r'gradle-\d+(?:\.\d+)+-(bin|all)\.zip', r'gradle-8.11.1-\1.zip', p.read_text())
+          assert count == 1, 'Expected one Gradle distribution'
+          p.write_text(s)
+          print('Android SDK: min 24, compile and target 36; AGP 8.10.1, Gradle 8.11.1')
           PYSDK
       - name: Generate TilliTalk launcher icons
         run: |
