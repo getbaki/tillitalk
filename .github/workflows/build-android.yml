@@ -155,6 +155,14 @@ jobs:
               assert '</manifest>' in s
               s = s.replace('</manifest>', '    <uses-permission android:name="com.android.vending.BILLING" />\n</manifest>')
               p.write_text(s)
+          files = list(Path('android/app/src/main/java').rglob('MainActivity.java'))
+          assert len(files) == 1
+          activity = files[0]
+          code = activity.read_text()
+          code = re.sub(r'(super\.onCreate\(\w+\);)', r'registerPlugin(TilliBilling.class);\n        \1', code, count=1)
+          assert 'registerPlugin(TilliBilling.class)' in code
+          activity.write_text(code)
+          (activity.parent / 'TilliBilling.java').write_text(Path('native/TilliBilling.java').read_text())
           PYBILL
       - name: Build test APK
         working-directory: android
