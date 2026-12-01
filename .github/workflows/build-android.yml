@@ -1,4 +1,4 @@
-name: Build TilliTalk Android APK
+name: Build TilliTalk Android APK and AAB
 
 on:
   workflow_dispatch:
@@ -124,5 +124,35 @@ jobs:
         with:
           name: TilliTalk-Android-Test
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build signed Play bundle
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64}"
+          : "${STORE_PASSWORD:?Missing ANDROID_STORE_PASSWORD}"
+          : "${KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}"
+          : "${KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD}"
+          umask 077
+          KEYSTORE="$RUNNER_TEMP/tillitalk-upload.jks"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          # Generated Capacitor project: set a monotonically increasing version code.
+          sed -i -E "s/versionCode[[:space:]]+[0-9]+/versionCode $((1000 + GITHUB_RUN_NUMBER))/" app/build.gradle
+          bash gradlew bundleRelease --no-daemon
+          BUNDLE=app/build/outputs/bundle/release/app-release.aab
+          jarsigner -keystore "$KEYSTORE" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD "$BUNDLE" "$KEY_ALIAS"
+          jarsigner -verify "$BUNDLE"
+      - name: Upload signed AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: TilliTalk-Google-Play
+          path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 7
