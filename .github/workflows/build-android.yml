@@ -139,6 +139,23 @@ jobs:
                   s = s[:pos] + '    @Override\n    public void onCreate(android.os.Bundle savedInstanceState) {\n        super.onCreate(savedInstanceState);\n        ' + setting + '\n    }\n' + s[pos:]
               p.write_text(s)
           PYCODE
+      - name: Add Google Play Billing support
+        run: |
+          python3 <<'PYBILL'
+          from pathlib import Path
+          import re
+          p = Path('android/app/build.gradle')
+          s = p.read_text()
+          s, count = re.subn(r'(?m)^dependencies\s*\{', lambda m: m[0] + '\n    implementation "com.android.billingclient:billing:8.0.0"', s, count=1)
+          assert count == 1, 'Expected app dependencies block'
+          p.write_text(s)
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          if 'com.android.vending.BILLING' not in s:
+              assert '</manifest>' in s
+              s = s.replace('</manifest>', '    <uses-permission android:name="com.android.vending.BILLING" />\n</manifest>')
+              p.write_text(s)
+          PYBILL
       - name: Build test APK
         working-directory: android
         run: bash gradlew assembleDebug --no-daemon
