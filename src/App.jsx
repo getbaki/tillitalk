@@ -191,10 +191,12 @@ export default function App(){
   const [billingBusy,setBillingBusy]=useState(false);
   const [billingMessage,setBillingMessage]=useState('');
   const FULL_ACCESS=owned || (import.meta.env.DEV && import.meta.env.VITE_TILLITALK_TEST_FULL === 'true');
-  const DAILY_MINUTES=FULL_ACCESS?60:5;
+  const DEMO_MINUTES=20;
+  const LIMITS_KEY="tillitalk-child-limits-v1";
+  function dailyMinutes(child){const n=readSaved(LIMITS_KEY,{})[child];return FULL_ACCESS?([30,60,90,120,1440].includes(n)?n:60):DEMO_MINUTES;}
 function dailyRecord(child){child=FULL_ACCESS?child:'demo-device';const r=readSaved(DAILY_KEY,{})[child];return r?.day===localDay()?r:{day:localDay(),used:0,extra:0};}
 function saveDaily(child,r){child=FULL_ACCESS?child:'demo-device';const all=readSaved(DAILY_KEY,{});all[child]=r;localStorage.setItem(DAILY_KEY,JSON.stringify(all));}
-function remainingDaily(r){return Math.max(0,DAILY_MINUTES*60000+(FULL_ACCESS?r.extra:0)-r.used);}
+function remainingDaily(r,child){return Math.max(0,dailyMinutes(child)*60000+(FULL_ACCESS?(r.extra||0):0)-r.used);}
 
   useEffect(()=>{
     if(!billing)return;
@@ -705,7 +707,8 @@ useEffect(() => {
   const [breakGate,setBreakGate]=useState(()=>({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)}));
   const [breakUnlocked,setBreakUnlocked]=useState(false);
   const [showSound,setShowSound]=useState(false);
-  const remaining=remainingDaily(dailyRecord(activeChildId));
+  useEffect(()=>{setBreakUnlocked(false);setBreakAnswer('');},[page]);
+  const remaining=remainingDaily(dailyRecord(activeChildId),activeChildId);
   const dailyBlocked=!!activeChildId && remaining===0;
   useEffect(()=>{
     setDaily(dailyRecord(activeChildId));setBreakUnlocked(false);setBreakAnswer('');
@@ -718,7 +721,7 @@ useEffect(() => {
     function tick(){
       const now=performance.now();const elapsed=Math.max(0,now-last);last=now;
       const r=dailyRecord(activeChildId);
-      if(running && remainingDaily(r)>0){r.used+=Math.min(elapsed,remainingDaily(r));saveDaily(activeChildId,r);}
+      if(running && remainingDaily(r,activeChildId)>0){r.used+=Math.min(elapsed,remainingDaily(r,activeChildId));saveDaily(activeChildId,r);}
       setDaily(r);
       running=page==='play' && !!current && !parentMilestone && !document.hidden;
     }
@@ -729,7 +732,11 @@ useEffect(() => {
   useEffect(()=>{
     if(dailyBlocked && page==='play'){stopVoice();setCelebration('');setHintVisible(false);setPage('break');}
   },[dailyBlocked,page]);
-  function allowExtra(){if(!FULL_ACCESS)return;const r=dailyRecord(activeChildId);r.extra+=15*60000;saveDaily(activeChildId,r);setDaily(r);setBreakUnlocked(false);setBreakAnswer('');setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage('home');}
+  function closeTimeSettings(){setBreakUnlocked(false);setBreakAnswer('');setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage('home');}
+  function openTimeSettings(){if(!FULL_ACCESS||!activeChildId)return;setBreakUnlocked(false);setBreakAnswer('');setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage('time-settings');}
+  function allowExtra(minutes){if(!FULL_ACCESS||!breakUnlocked||!activeChildId||![15,30,60].includes(minutes))return;const r=dailyRecord(activeChildId);r.extra=(r.extra||0)+minutes*60000;saveDaily(activeChildId,r);setDaily({...r});closeTimeSettings();}
+  function changeDailyLimit(minutes){if(!FULL_ACCESS||!breakUnlocked||!activeChildId||![30,60,90,120,1440].includes(minutes))return;const limits=readSaved(LIMITS_KEY,{});limits[activeChildId]=minutes;localStorage.setItem(LIMITS_KEY,JSON.stringify(limits));setDaily({...dailyRecord(activeChildId)});closeTimeSettings();}
+
   const stats=levelStats(plan,childOutcomes);
   // Real mastery: every unique question attempted, with at least 85% correct on first attempt.
   // milestone85Seen is separate from the earlier 5% test flag, so testers can verify it.
@@ -746,7 +753,7 @@ useEffect(() => {
     const timer = setTimeout(() => setHintVisible(false), 5000);
     return () => clearTimeout(timer);
   }, [hintVisible, step, plan]);
-  async function start(){if(!activeChildId){setPage('profiles');return;}if(remainingDaily(dailyRecord(activeChildId))===0){setPage('break');return;}const lessons=FULL_ACCESS?(await loadPublishedLessons()||[]):demoLessons;const unique=new Map();for(const entry of makePlan(FULL_ACCESS?[...sample,...library,...lessons]:lessons))unique.set(questionKey(entry),entry);const p=[...unique.values()];if(!p.length)return;const done=FULL_ACCESS?(childProgress[learnerLanguage]?.roundCorrect||{}):{};const completed=p.filter(q=>done[questionKey(q)]);const pending=p.filter(q=>!done[questionKey(q)]);if(!pending.length){resetRound();setPlan(p);setStep(0);}else{setPlan([...completed,...pending]);setStep(completed.length);}setPicked([]);setChecked(false);resetQuestionState();setWordOrder([]);setPage('play');}
+  async function start(){if(!activeChildId){setPage('profiles');return;}if(remainingDaily(dailyRecord(activeChildId),activeChildId)===0){setPage('break');return;}const lessons=FULL_ACCESS?(await loadPublishedLessons()||[]):demoLessons;const unique=new Map();for(const entry of makePlan(FULL_ACCESS?[...sample,...library,...lessons]:lessons))unique.set(questionKey(entry),entry);const p=[...unique.values()];if(!p.length)return;const done=FULL_ACCESS?(childProgress[learnerLanguage]?.roundCorrect||{}):{};const completed=p.filter(q=>done[questionKey(q)]);const pending=p.filter(q=>!done[questionKey(q)]);if(!pending.length){resetRound();setPlan(p);setStep(0);}else{setPlan([...completed,...pending]);setStep(completed.length);}setPicked([]);setChecked(false);resetQuestionState();setWordOrder([]);setPage('play');}
   useEffect(()=>{if(!current)return;const words=current.question.answer.trim().split(/\s+/).filter(Boolean).map((word,i)=>({id:`a${i}`,word}));const extra=current.question.distractors.split(',').map(x=>x.trim()).filter(Boolean).map((word,i)=>({id:`e${i}`,word}));setWordOrder(shuffle([...words,...extra]));},[step,plan]);
   
 useEffect(() => {
@@ -855,7 +862,7 @@ return <div className="app">
   </button>
  <span style={{background:"#eee3fa",color:"#7952a3",borderRadius:20,padding:"5px 10px",fontWeight:700,fontSize:14,whiteSpace:"nowrap"}}>{FULL_ACCESS?'Level 1':'Free demo'}</span>
  <nav>
-  {activeChild && ['home','play','break'].includes(page) && <DailyClock remaining={remaining} allowance={DAILY_MINUTES*60000+dailyRecord(activeChildId).extra}/>}
+  {activeChild && ['home','play','break'].includes(page) && <DailyClock remaining={remaining} allowance={dailyMinutes(activeChildId)*60000+(FULL_ACCESS?(dailyRecord(activeChildId).extra||0):0)}/>}
   <button onClick={()=>setPage('home')}>Home</button>
   <button aria-label={musicOn?'Turn music off':'Turn music on'} aria-pressed={musicOn} onClick={()=>setMusicOn(v=>!v)}>{musicOn?'🎵':'🔇'}</button>
   <button hidden onClick={()=>setPage('admin')}>Pictures & Admin</button>
@@ -876,19 +883,27 @@ return <div className="app">
         <button className="primary" type="button" disabled={!newChildName.trim()} onClick={()=>{addChild();setPage('home');}}>Add child</button>
         <button type="button" onClick={()=>setPage('home')}>Back home</button>
       </section>}
-      {page==='home'&&<section className="hero"><div className="hero-emoji">🐶 💬 🌟</div><h1>Let's talk!</h1><p>Look, listen, and make sentences with words.</p><div className="language-picker" hidden={!FULL_ACCESS}><label>Learning language <select value={learnerLanguage} onChange={e=>setLearnerLanguage(e.target.value)}>{languages.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label></div><div style={{margin:'14px 0'}}><button type="button" onClick={()=>setPage('profiles')}>{activeChild?`${activeChild.avatar} ${activeChild.name} · Switch child`:'🐻 Choose or add a child'}</button></div><button className="primary big" disabled={publicLoading} onClick={start}>{publicLoading?'Loading lessons…':'▶ Start learning'}</button>{publicError&&<p className="hint" role="status">{publicError}</p>}<div className="hint">{FULL_ACCESS?"Questions switch pictures after 1–2 turns, then revisit earlier pictures.":"Enjoy five minutes of free learning every day."}</div>{!FULL_ACCESS&&<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button>}</section>}
+      {page==='home'&&<section className="hero"><div className="hero-emoji">🐶 💬 🌟</div><h1>Let's talk!</h1><p>Look, listen, and make sentences with words.</p><div className="language-picker" hidden={!FULL_ACCESS}><label>Learning language <select value={learnerLanguage} onChange={e=>setLearnerLanguage(e.target.value)}>{languages.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label></div><div style={{margin:'14px 0'}}><button type="button" onClick={()=>setPage('profiles')}>{activeChild?`${activeChild.avatar} ${activeChild.name} · Switch child`:'🐻 Choose or add a child'}</button></div><button className="primary big" disabled={publicLoading} onClick={start}>{publicLoading?'Loading lessons…':'▶ Start learning'}</button>{publicError&&<p className="hint" role="status">{publicError}</p>}<div className="hint">{FULL_ACCESS?"Questions switch pictures after 1–2 turns, then revisit earlier pictures.":"Enjoy 20 minutes of free learning every day."}</div>{FULL_ACCESS&&activeChild&&<button onClick={openTimeSettings}>🔒 Grown-ups: learning time</button>}{!FULL_ACCESS&&<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button>}</section>}
       {page==='break'&&<section className="hero" style={{maxWidth:580,margin:'auto'}}>
-        <div className="hero-emoji">🦊 🌙 ⭐</div><h1>{FULL_ACCESS?'Time for a little break!':'Your five minutes are up for today'}</h1>
+        <div className="hero-emoji">🦊 🌙 ⭐</div><h1>{FULL_ACCESS?'Time for a little break!':'Your 20 minutes are up for today'}</h1>
         <p>Wonderful learning today! Rest your eyes and stretch your legs.</p><p>⭐ Your learning progress is saved.</p>
         {!FULL_ACCESS?<><p>Come back tomorrow, or ask a grown-up to purchase the full app.</p><button className="primary" onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button></>:!dailyBlocked?<button className="primary" onClick={()=>setPage('home')}>Back to learning</button>:<>
-          <p>Come back tomorrow, or ask a grown-up.</p>
+          <p>Come back tomorrow, or ask a grown-up.</p><button onClick={openTimeSettings}>🔒 More time options</button><button onClick={()=>{setBreakUnlocked(false);setPage('profiles');}}>Switch child</button>
           {!breakUnlocked?<form onSubmit={e=>{e.preventDefault();if(Number(breakAnswer)===breakGate.a+breakGate.b)setBreakUnlocked(true);else setBreakAnswer('');}}>
             <label>Grown-ups only 🔒 What is {breakGate.a} + {breakGate.b}?<input type="number" value={breakAnswer} onChange={e=>setBreakAnswer(e.target.value)}/></label><button type="submit">Continue</button>
-          </form>:<button className="primary" onClick={allowExtra}>Allow 15 extra minutes</button>}
+          </form>:<button className="primary" onClick={()=>allowExtra(15)}>Allow 15 extra minutes</button>}
         </>}
         <button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('home');}}>Home</button>
       </section>}
-      {page==='purchase'&&!FULL_ACCESS&&<section className="hero"><h1>Unlock Level 1</h1>{!breakUnlocked?<form onSubmit={e=>{e.preventDefault();if(Number(breakAnswer)===breakGate.a+breakGate.b)setBreakUnlocked(true);else setBreakAnswer('');}}><label>Grown-ups only: What is {breakGate.a} + {breakGate.b}?<input type="number" value={breakAnswer} onChange={e=>setBreakAnswer(e.target.value)}/></label><button type="submit">Continue</button></form>:<><p>One-time purchase. Enjoy 60 minutes of learning daily.</p><button className="primary" disabled={billingBusy} onClick={()=>purchase('buy')}>Buy Level 1</button><button disabled={billingBusy} onClick={()=>purchase('restore')}>Restore purchase</button><p role="status">{billingBusy?'Connecting to Google Play…':billingMessage}</p></>}<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('home');}}>Home</button></section>}
+      {page==='time-settings'&&FULL_ACCESS&&activeChild&&<section className="hero" style={{maxWidth:580,margin:'auto'}}>
+        <h1>🔒 Learning time for {activeChild.name}</h1>
+        {!breakUnlocked?<form onSubmit={e=>{e.preventDefault();if(Number(breakAnswer)===breakGate.a+breakGate.b)setBreakUnlocked(true);else setBreakAnswer('');}}><label>Grown-ups only: What is {breakGate.a} + {breakGate.b}?<input type="number" value={breakAnswer} onChange={e=>setBreakAnswer(e.target.value)}/></label><button type="submit">Continue</button></form>:<>
+          <p>{Math.ceil(remaining/60000)} minutes remaining today.</p><h2>Daily allowance</h2><p>Changes apply only to this child, including future days.</p>
+          <div style={{display:'flex',flexWrap:'wrap',gap:8,justifyContent:'center'}}>{[30,60,90,120,1440].map(n=><button key={n} className={dailyMinutes(activeChildId)===n?'primary':''} onClick={()=>changeDailyLimit(n)}>{n===1440?'No daily limit':`${n} minutes`}</button>)}</div>
+          <h2>Extra time for today</h2><p>Extra time expires at midnight.</p><div style={{display:'flex',gap:8,justifyContent:'center',flexWrap:'wrap'}}>{[15,30,60].map(n=><button key={n} onClick={()=>allowExtra(n)}>+{n} minutes</button>)}</div>
+        </>}<button onClick={closeTimeSettings}>Back home</button>
+      </section>}
+      {page==='purchase'&&!FULL_ACCESS&&<section className="hero"><h1>Unlock Level 1</h1>{!breakUnlocked?<form onSubmit={e=>{e.preventDefault();if(Number(breakAnswer)===breakGate.a+breakGate.b)setBreakUnlocked(true);else setBreakAnswer('');}}><label>Grown-ups only: What is {breakGate.a} + {breakGate.b}?<input type="number" value={breakAnswer} onChange={e=>setBreakAnswer(e.target.value)}/></label><button type="submit">Continue</button></form>:<><p>One-time purchase. Enjoy 60 minutes of learning daily per child, adjustable by a grown-up.</p><button className="primary" disabled={billingBusy} onClick={()=>purchase('buy')}>Buy Level 1</button><button disabled={billingBusy} onClick={()=>purchase('restore')}>Restore purchase</button><p role="status">{billingBusy?'Connecting to Google Play…':billingMessage}</p></>}<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('home');}}>Home</button></section>}
       {page === 'play' && !dailyBlocked && (
         <section className="play-area">
           <div style={{display:'flex',justifyContent:'flex-end',gap:8}}>
