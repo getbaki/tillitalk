@@ -126,26 +126,8 @@ function say(text, language = 'en', volume = 1) {
 }
 
 
-const correctMessages = [
-  '🌟 Wonderful!',
-  '👏 Good job!',
-  '🎉 You did it!',
-  "💛 You're doing so well!",
-  '⭐ Fantastic!',
-  '🦊 Clever thinking!',
-  '✨ Brilliant!',
-  '🥳 Amazing work!',
-  '🌈 Keep shining!'
-];
-
-const tryAgainMessages = [
-  "💛 Don't worry, you'll get it!",
-  '🌈 Good try! Have another go.',
-  '🦊 Keep going! You can do it!',
-  "🌟 You're learning! Try again.",
-  '💪 Take your time. You can do this!',
-  '💕 Every try helps you learn!'
-];
+const correctMessages = ["Wonderful!", "Good job!", "You did it!", "You're doing so well!", "Fantastic!", "Clever thinking!", "Brilliant!", "Amazing work!", "Keep shining!", "Excellent!", "Well done!", "Superb!", "Awesome!", "Hooray!", "That's correct!", "You got it right!", "Absolutely brilliant!", "You're a superstar!", "Look at you go!", "That's amazing!", "I'm proud of you!", "Give yourself a clap!", "What a great answer!", "You've got it!", "Magnificent!", "Outstanding!", "Terrific!", "Splendid!", "Fabulous!", "You're doing great!", "Keep up the great work!", "You're learning so much!", "Great thinking!", "That's impressive!", "You worked that out!", "Hip hip hooray!", "Tilli is proud of you!", "Tilli is cheering for you!", "High five!", "Take a bow superstar!"];
+const tryAgainMessages = ["Don't worry you'll get it!", "Good try! Have another go!", "Keep going! You can do it!", "You're learning! Try again!", "Take your time! You can do this!", "Every try helps you learn!"];
 
 
 function newQuestion(){return {id:id(),question:'',answer:'',distractors:''};}
@@ -250,6 +232,21 @@ function remainingDaily(r,child){return Math.max(0,dailyMinutes(child)*60000+(FU
   });
   function speak(text, language = learnerLanguage) {
     if (!voiceMuted && voiceVolume > 0) say(text, language, voiceVolume);
+  }
+  const [feedbackText, setFeedbackText] = useState('');
+  function playFeedback(kind) {
+    const messages = kind === 'praise' ? correctMessages : tryAgainMessages;
+    const index = Math.floor(Math.random() * messages.length);
+    setFeedbackText(messages[index]);
+    stopVoice();
+    if (voiceMuted || voiceVolume <= 0) return;
+    const audio = new Audio(`/audio/nova-feedback/${kind}-${String(index + 1).padStart(2, '0')}.mp3`);
+    activeRecording = audio;
+    audio.volume = voiceVolume;
+    const clear = () => { if (activeRecording === audio) activeRecording = null; };
+    audio.onended = clear;
+    audio.onerror = clear;
+    audio.play().catch(clear);
   }
   function toggleMute() {
     setVoiceMuted(previous => {
@@ -962,9 +959,7 @@ return <div className="app">
                 </div>
                 {(checked||retryMessage) && (
                   <div role="status" className={'feedback ' + (correct ? 'good' : 'try')}>
-                    {correct
-                      ? correctMessages[step % correctMessages.length]
-                      : tryAgainMessages[step % tryAgainMessages.length]}
+                    {failed ? "💛 Let’s try this one again later!" : feedbackText}
                   </div>
                 )}
                 {(hintVisible||failed) && !correct && (
@@ -987,7 +982,7 @@ return <div className="app">
                         picked.every((x, i) => x.word === answerWords[i]);
                       setChecked(true);
                       if (!firstAttemptMade) {recordOutcome(isCorrect && !usedHint ? 'correct' : usedHint ? 'hint' : 'wrong');setFirstAttemptMade(true);}
-                      if (!isCorrect) {if(firstAttemptMade){setFailed(true);speak(current.question.answer,learnerLanguage);}else{setPicked([]);setChecked(false);setRetryMessage(true);}return;}
+                      if (!isCorrect) {if(firstAttemptMade){setFailed(true);speak(current.question.answer,learnerLanguage);}else{setPicked([]);setChecked(false);setRetryMessage(true);playFeedback('encouragement');}return;}
                       if (isCorrect) {
                         setRetryMessage(false);saveRoundAnswer();
                         const nextCount = correctCount + 1;
@@ -995,7 +990,7 @@ return <div className="app">
                         if (nextCount % 29 === 0) {setStars(0);setCelebration('fox');}
                         else if (nextCount % 9 === 0) {setStars(0);setCelebration('streamers');}
                         else setStars(Date.now());
-                        speak(current.question.answer, learnerLanguage);
+                        playFeedback('praise');
                       }
                     }}>Check answer</button>
                   )}
