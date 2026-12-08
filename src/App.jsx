@@ -68,21 +68,22 @@ function stopVoice() {
   if (activeRecording) { activeRecording.pause(); activeRecording = null; }
   window.speechSynthesis?.cancel();
 }
-function say(text, language = 'en', volume = 1) {
+function say(text, language = 'en', volume = 1, onDone = () => {}, forceSpeech = false, explicitPath = null) {
   stopVoice();
   const key = text.replace(/’/g, "'").toLowerCase().replace(/[^\p{L}\p{N}_\s']/gu, '').trim();
-  const path = language === 'en' && Object.hasOwn(recordedAudio, key) ? recordedAudio[key] : null;
+  const path = forceSpeech ? null : (explicitPath || (language === 'en' && Object.hasOwn(recordedAudio, key) ? recordedAudio[key] : null));
   if (path) {
     const audio = new Audio(path);
     activeRecording = audio;
     audio.volume = Math.max(0, Math.min(1, volume));
     const clear = () => { if (activeRecording === audio) activeRecording = null; };
-    audio.onended = clear;
-    audio.onerror = clear;
-    audio.play().catch(clear);
+    const fallback = () => { if (activeRecording !== audio) return; clear(); say(text, language, volume, onDone, true); };
+    audio.onended = () => { if (activeRecording === audio) { clear(); onDone(); } };
+    audio.onerror = fallback;
+    audio.play().catch(fallback);
     return;
   }
-  if (!('speechSynthesis' in window)) return;
+  if (!('speechSynthesis' in window)) { onDone(); return; }
 
   const speechLanguages = {
     en: 'en-GB',
@@ -122,7 +123,9 @@ function say(text, language = 'en', volume = 1) {
   if (preferred) utterance.voice = preferred;
   utterance.volume = Math.max(0, Math.min(1, volume));
 
-  window.speechSynthesis.speak(utterance);
+  utterance.onend = onDone;
+  utterance.onerror = onDone;
+  try { window.speechSynthesis.speak(utterance); } catch { onDone(); }
 }
 
 
@@ -230,23 +233,25 @@ function remainingDaily(r,child){return Math.max(0,dailyMinutes(child)*60000+(FU
     const saved = raw === null ? 1 : Number(raw);
     return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 1;
   });
-  function speak(text, language = learnerLanguage) {
-    if (!voiceMuted && voiceVolume > 0) say(text, language, voiceVolume);
+  function speak(text, language = learnerLanguage, onDone = () => {}, path = null) {
+    if (!voiceMuted && voiceVolume > 0) say(text, language, voiceVolume, onDone, false, path);
+    else onDone();
   }
   const [feedbackText, setFeedbackText] = useState('');
-  function playFeedback(kind) {
+  function playFeedback(kind, after = () => {}) {
     const messages = kind === 'praise' ? correctMessages : tryAgainMessages;
     const index = Math.floor(Math.random() * messages.length);
     setFeedbackText(messages[index]);
     stopVoice();
-    if (voiceMuted || voiceVolume <= 0) return;
+    if (voiceMuted || voiceVolume <= 0) { after(); return; }
     const audio = new Audio(`/audio/nova-feedback/${kind}-${String(index + 1).padStart(2, '0')}.mp3`);
     activeRecording = audio;
     audio.volume = voiceVolume;
     const clear = () => { if (activeRecording === audio) activeRecording = null; };
-    audio.onended = clear;
-    audio.onerror = clear;
-    audio.play().catch(clear);
+    const finish = () => { if (activeRecording === audio) { clear(); after(); } };
+    audio.onended = finish;
+    audio.onerror = finish;
+    audio.play().catch(finish);
   }
   function toggleMute() {
     setVoiceMuted(previous => {
@@ -284,6 +289,8 @@ const languages = [
 
   const [urls,setUrls]=useState({});
   const [page,setPage]=useState('home');
+  const settingsReturn=useRef('home');
+  const questionTimer=useRef(null);
   const [editing,setEditing]=useState(null);
   const [draft,setDraft]=useState(null);
   const [file,setFile]=useState(null);
@@ -701,7 +708,14 @@ useEffect(() => {
   const answerWords=current?.question.answer.trim().split(/\s+/).filter(Boolean)||[];
   const correct=checked&&picked.length===answerWords.length&&picked.every((x,i)=>x.word===answerWords[i]);
   useEffect(() => { setHintVisible(false);setUsedHint(false);setFirstAttemptMade(false); }, [step, plan]);
-  useEffect(()=>{if(!failed||page!=='play')return;const timer=setTimeout(()=>{stopVoice();resetQuestionState();setPlan(p=>[...p.slice(0,step),...p.slice(step+1),p[step]]);},5000);return ()=>clearTimeout(timer);},[failed,page,step,plan]);
+  useEffect(()=>{if(!failed||page!=='play'||!current)return;
+    clearTimeout(questionTimer.current);
+    let live=true, timer; const started=Date.now();
+    const advance=()=>{if(!live)return;live=false;stopVoice();resetQuestionState();setPlan(p=>[...p.slice(0,step),...p.slice(step+1),p[step]]);};
+    const watchdog=setTimeout(advance,30000);
+    speak(current.question.answer,learnerLanguage,()=>{if(live)timer=setTimeout(advance,Math.max(500,5000-(Date.now()-started)));});
+    return ()=>{live=false;clearTimeout(timer);clearTimeout(watchdog);};
+  },[failed,page,step,plan]);
   const [daily,setDaily]=useState(()=>dailyRecord(activeChildId));
   useEffect(()=>{if(FULL_ACCESS&&page==='purchase')setPage('home');},[FULL_ACCESS,page]);
   const [breakAnswer,setBreakAnswer]=useState('');
@@ -733,8 +747,8 @@ useEffect(() => {
   useEffect(()=>{
     if(dailyBlocked && page==='play'){stopVoice();setCelebration('');setHintVisible(false);setPage('break');}
   },[dailyBlocked,page]);
-  function closeTimeSettings(){setBreakUnlocked(false);setBreakAnswer('');setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage('home');}
-  function openTimeSettings(){if(!FULL_ACCESS||!activeChildId)return;setBreakUnlocked(false);setBreakAnswer('');setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage('time-settings');}
+  function closeTimeSettings(){setBreakUnlocked(false);setBreakAnswer('');setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage(settingsReturn.current==='play' && remainingDaily(dailyRecord(activeChildId),activeChildId)>0?'play':settingsReturn.current==='break'&&remainingDaily(dailyRecord(activeChildId),activeChildId)===0?'break':'home');}
+  function openTimeSettings(){if(!FULL_ACCESS||!activeChildId)return;settingsReturn.current=page;stopVoice();setBreakUnlocked(false);setBreakAnswer('');setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage('time-settings');}
   function allowExtra(minutes){if(!FULL_ACCESS||!breakUnlocked||!activeChildId||![15,30,60].includes(minutes))return;const r=dailyRecord(activeChildId);r.extra=(r.extra||0)+minutes*60000;saveDaily(activeChildId,r);setDaily({...r});closeTimeSettings();}
   function changeDailyLimit(minutes){if(!FULL_ACCESS||!breakUnlocked||!activeChildId||![30,60,90,120,1440].includes(minutes))return;const limits=readSaved(LIMITS_KEY,{});limits[activeChildId]=minutes;localStorage.setItem(LIMITS_KEY,JSON.stringify(limits));setDaily({...dailyRecord(activeChildId)});closeTimeSettings();}
 
@@ -754,15 +768,16 @@ useEffect(() => {
     const timer = setTimeout(() => setHintVisible(false), 5000);
     return () => clearTimeout(timer);
   }, [hintVisible, step, plan]);
-  async function start(){if(!activeChildId){setPage('profiles');return;}if(remainingDaily(dailyRecord(activeChildId),activeChildId)===0){setPage('break');return;}const lessons=FULL_ACCESS?(await loadPublishedLessons()||[]):demoLessons;const unique=new Map();for(const entry of makePlan(FULL_ACCESS?[...sample,...library,...lessons]:lessons))unique.set(questionKey(entry),entry);const p=[...unique.values()];if(!p.length)return;const done=childProgress[learnerLanguage]?.[FULL_ACCESS?"roundCorrect":"demoRoundCorrect"]||{};const completed=p.filter(q=>done[questionKey(q)]);const pending=p.filter(q=>!done[questionKey(q)]);if(!pending.length){resetRound();setPlan(p);setStep(0);}else{setPlan([...completed,...pending]);setStep(completed.length);}setPicked([]);setChecked(false);resetQuestionState();setWordOrder([]);setPage('play');}
+  async function start(){if(!activeChildId){setPage('profiles');return;}if(remainingDaily(dailyRecord(activeChildId),activeChildId)===0){setPage('break');return;}const lessons=FULL_ACCESS?(await loadPublishedLessons()||[]):demoLessons;const unique=new Map();for(const entry of makePlan(FULL_ACCESS?[...sample,...library,...lessons]:lessons))unique.set(questionKey(entry),entry);const p=[...unique.values()];if(!p.length)return;const done=childProgress[learnerLanguage]?.[FULL_ACCESS?"roundCorrect":"demoRoundCorrect"]||{};const completed=p.filter(q=>done[questionKey(q)]);const pending=p.filter(q=>!done[questionKey(q)]);if(!pending.length){resetRound();setPlan(p);setStep(0);}else{setPlan([...completed,...pending]);setStep(completed.length);}setPicked([]);setChecked(false);resetQuestionState();setWordOrder([]);const greetings=readSaved('tillitalk-greetings-v1',{});if(greetings[activeChildId]!==localDay()){greetings[activeChildId]=localDay();localStorage.setItem('tillitalk-greetings-v1',JSON.stringify(greetings));setPage('greeting');}else setPage('play');}
   useEffect(()=>{if(!current)return;const words=current.question.answer.trim().split(/\s+/).filter(Boolean).map((word,i)=>({id:`a${i}`,word}));const extra=current.question.distractors.split(',').map(x=>x.trim()).filter(Boolean).map((word,i)=>({id:`e${i}`,word}));setWordOrder(shuffle([...words,...extra]));},[step,plan]);
   
 useEffect(() => {
-  if (page !== 'play' || !current || dailyBlocked || parentMilestone) return;
+  if (page !== 'play' || !current || dailyBlocked || parentMilestone || failed || correct) return;
 
   const timer = setTimeout(() => {
     speak(current.question.question, learnerLanguage);
   }, 400);
+  questionTimer.current=timer;
 
   return () => {
     clearTimeout(timer);
@@ -770,6 +785,21 @@ useEffect(() => {
   };
 }, [page, step, plan, learnerLanguage, dailyBlocked, parentMilestone]);
 
+  useEffect(()=>{
+    if(page!=='greeting' || !activeChildId)return;
+    let live=true, timer; const go=()=>{if(live)setPage('play');};
+    const watchdog=setTimeout(go,8000);
+    speak('Hi! Ready to learn?', 'en', ()=>{if(live)timer=setTimeout(go,1200);}, '/audio/nova-feedback/greeting.mp3');
+    return ()=>{live=false;clearTimeout(timer);clearTimeout(watchdog);stopVoice();};
+  },[page,activeChildId]);
+  useEffect(()=>{
+    if(page!=='break'||!dailyBlocked||!activeChildId)return;
+    const key='tillitalk-farewells-v1';const seen=readSaved(key,{});
+    if(seen[activeChildId]===localDay())return;
+    seen[activeChildId]=localDay();localStorage.setItem(key,JSON.stringify(seen));
+    speak('See you tomorrow!', 'en', undefined, '/audio/nova-feedback/farewell.mp3');
+    return ()=>stopVoice();
+  },[page,dailyBlocked,activeChildId]);
   function openEditor(item){setEditing(item?.id||null);setDraft(item?{...item,questions:item.questions.map(q=>({...q}))}:{id:id(),title:'',type:'image',questions:[newQuestion()]});setFile(null);setError('');setPage('edit');}
   function updateQuestion(qid,field,value){setDraft(d=>({...d,questions:d.questions.map(q=>q.id===qid?{...q,[field]:value}:q)}));}
   async function save(){if(!draft.title.trim()){setError('Please give this picture or video a title.');return;}if(!draft.questions.length||draft.questions.some(q=>!q.question.trim()||!q.answer.trim())){setError('Every question needs both a question and a correct answer.');return;}if(!editing&&!file){setError('Please choose a picture or video.');return;}try{if(file)await dbPut(draft.id,file);const entry={id:draft.id,title:draft.title.trim(),type:file?(file.type.startsWith('video/')?'video':'image'):draft.type,questions:draft.questions,url:undefined};setLibrary(old=>[...old.filter(x=>x.id!==entry.id),entry]);setPage('admin');setError('');}catch(e){setError('Could not save this file. Your browser storage may be full. Try a smaller video.');}}
@@ -854,6 +884,7 @@ return <div className="app">
 
   
     <header className="topbar">
+  {['home','play','break'].includes(page)&&<button type="button" onClick={()=>{if(FULL_ACCESS){if(activeChildId)openTimeSettings();else setPage('profiles');}else{stopVoice();setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});setPage('purchase');}}}>🔒 Parents</button>}
   <button className="brand" onClick={()=>setPage('home')}>
     <img
       src="/tillitalk-logo.png"
@@ -885,9 +916,10 @@ return <div className="app">
         <button type="button" onClick={()=>setPage('home')}>Back home</button>
       </section>}
       {page==='home'&&<section className="hero"><div className="hero-emoji">🐶 💬 🌟</div><h1>Let's talk!</h1><p>Look, listen, and make sentences with words.</p><div className="language-picker" hidden={!FULL_ACCESS}><label>Learning language <select value={learnerLanguage} onChange={e=>setLearnerLanguage(e.target.value)}>{languages.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label></div><div style={{margin:'14px 0'}}><button type="button" onClick={()=>setPage('profiles')}>{activeChild?`${activeChild.avatar} ${activeChild.name} · Switch child`:'🐻 Choose or add a child'}</button></div><button className="primary big" disabled={publicLoading} onClick={start}>{publicLoading?'Loading lessons…':'▶ Start learning'}</button>{publicError&&<p className="hint" role="status">{publicError}</p>}<div className="hint">{FULL_ACCESS?"Questions switch pictures after 1–2 turns, then revisit earlier pictures.":"Enjoy 20 minutes of free learning every day."}</div>{FULL_ACCESS&&activeChild&&<button onClick={openTimeSettings}>🔒 Grown-ups: learning time</button>}{!FULL_ACCESS&&<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button>}</section>}
+      {page==='greeting'&&<section className="hero"><div className="hero-emoji">🦊 🌟</div><h1>Hi, {activeChild?.name}!</h1><p>Ready to learn?</p><button className="primary" onClick={()=>setPage('play')}>Start learning →</button></section>}
       {page==='break'&&<section className="hero" style={{maxWidth:580,margin:'auto'}}>
         <div className="hero-emoji">🦊 🌙 ⭐</div><h1>{FULL_ACCESS?'Time for a little break!':'Your 20 minutes are up for today'}</h1>
-        <p>Wonderful learning today! Rest your eyes and stretch your legs.</p><p>⭐ Your learning progress is saved.</p>
+        {dailyBlocked&&<h2>See you tomorrow, {activeChild?.name}!</h2>}<p>Wonderful learning today! Rest your eyes and stretch your legs.</p><p>⭐ Your learning progress is saved.</p>
         {!FULL_ACCESS?<><p>Come back tomorrow, or ask a grown-up to purchase the full app.</p><button className="primary" onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button></>:!dailyBlocked?<button className="primary" onClick={()=>setPage('home')}>Back to learning</button>:<>
           <p>Come back tomorrow, or ask a grown-up.</p><button onClick={openTimeSettings}>🔒 More time options</button><button onClick={()=>{setBreakUnlocked(false);setPage('profiles');}}>Switch child</button>
           {!breakUnlocked?<GrownUpGate gate={breakGate} answer={breakAnswer} setAnswer={setBreakAnswer} onUnlock={()=>setBreakUnlocked(true)}/>:<button className="primary" onClick={()=>allowExtra(15)}>Allow 15 extra minutes</button>}
@@ -897,10 +929,10 @@ return <div className="app">
       {page==='time-settings'&&FULL_ACCESS&&activeChild&&<section className="hero" style={{maxWidth:580,margin:'auto'}}>
         <h1>🔒 Learning time for {activeChild.name}</h1>
         {!breakUnlocked?<GrownUpGate gate={breakGate} answer={breakAnswer} setAnswer={setBreakAnswer} onUnlock={()=>setBreakUnlocked(true)}/>:<>
-          <p>{Math.ceil(remaining/60000)} minutes remaining today.</p><h2>Daily allowance</h2><p>Changes apply only to this child, including future days.</p>
+          <p>{Math.ceil(remaining/60000)} minutes remaining today.</p><h2>Daily allowance</h2><p>Changes apply to this child every day until changed again.</p>
           <div style={{display:'flex',flexWrap:'wrap',gap:8,justifyContent:'center'}}>{[30,60,90,120,1440].map(n=><button key={n} className={dailyMinutes(activeChildId)===n?'primary':''} onClick={()=>changeDailyLimit(n)}>{n===1440?'No daily limit':`${n} minutes`}</button>)}</div>
-          <h2>Extra time for today</h2><p>Extra time expires at midnight.</p><div style={{display:'flex',gap:8,justifyContent:'center',flexWrap:'wrap'}}>{[15,30,60].map(n=><button key={n} onClick={()=>allowExtra(n)}>+{n} minutes</button>)}</div>
-        </>}<button onClick={closeTimeSettings}>Back home</button>
+          <h2>Extra time for today</h2><p>Extra time applies to this child today only and expires at midnight.</p><div style={{display:'flex',gap:8,justifyContent:'center',flexWrap:'wrap'}}>{[15,30,60].map(n=><button key={n} onClick={()=>allowExtra(n)}>+{n} minutes</button>)}</div>
+        </>}<button onClick={closeTimeSettings}>Back</button>
       </section>}
       {page==='purchase'&&!FULL_ACCESS&&<section className="hero"><h1>Unlock Level 1</h1>{!breakUnlocked?<GrownUpGate gate={breakGate} answer={breakAnswer} setAnswer={setBreakAnswer} onUnlock={()=>setBreakUnlocked(true)}/>:<><p>One-time purchase. Enjoy 60 minutes of learning daily per child, adjustable by a grown-up.</p><button className="primary" disabled={billingBusy} onClick={()=>purchase('buy')}>Buy Level 1</button><button disabled={billingBusy} onClick={()=>purchase('restore')}>Restore purchase</button><p role="status">{billingBusy?'Connecting to Google Play…':billingMessage}</p></>}<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('home');}}>Home</button></section>}
       {page === 'play' && !dailyBlocked && (
@@ -980,9 +1012,10 @@ return <div className="app">
                     <button className="primary" disabled={!picked.length||failed} onClick={() => {
                       const isCorrect = picked.length === answerWords.length &&
                         picked.every((x, i) => x.word === answerWords[i]);
+                      clearTimeout(questionTimer.current);
                       setChecked(true);
                       if (!firstAttemptMade) {recordOutcome(isCorrect && !usedHint ? 'correct' : usedHint ? 'hint' : 'wrong');setFirstAttemptMade(true);}
-                      if (!isCorrect) {if(firstAttemptMade){setFailed(true);speak(current.question.answer,learnerLanguage);}else{setPicked([]);setChecked(false);setRetryMessage(true);playFeedback('encouragement');}return;}
+                      if (!isCorrect) {if(firstAttemptMade){setFailed(true);}else{setPicked([]);setChecked(false);setRetryMessage(true);playFeedback('encouragement');}return;}
                       if (isCorrect) {
                         setRetryMessage(false);saveRoundAnswer();
                         const nextCount = correctCount + 1;
@@ -990,7 +1023,7 @@ return <div className="app">
                         if (nextCount % 29 === 0) {setStars(0);setCelebration('fox');}
                         else if (nextCount % 9 === 0) {setStars(0);setCelebration('streamers');}
                         else setStars(Date.now());
-                        playFeedback('praise');
+                        playFeedback('praise',()=>speak(current.question.answer,learnerLanguage));
                       }
                     }}>Check answer</button>
                   )}
