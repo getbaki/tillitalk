@@ -140,7 +140,22 @@ const WARNING_MINUTES = 5;
 const DAILY_KEY = 'tillitalk-daily-learning-v1';
 function localDay(){const d=new Date();return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;}
 // Silent analogue countdown, driven by the existing daily allowance.
-function GrownUpGate({gate,answer,setAnswer,onUnlock}){const [error,setError]=useState(false);return <form className="tt-grownup" onSubmit={e=>{e.preventDefault();if(answer.trim()!==''&&Number(answer)===gate.a+gate.b){setError(false);onUnlock();}else{setError(true);setAnswer('');}}}><span className="tt-gate-lock" aria-hidden="true">🔒</span><h2>For grown-ups</h2><p>Please answer this quick question to continue.</p><label htmlFor="tt-gate-answer" className="tt-gate-question">{gate.a} + {gate.b} = ?</label><input id="tt-gate-answer" inputMode="numeric" pattern="[0-9]+" autoComplete="off" placeholder="Your answer" value={answer} onChange={e=>{setAnswer(e.target.value);setError(false);}} required/><p role="status">{error?'Not quite. Please try again.':''}</p><button className="primary" type="submit">Continue →</button></form>;}
+const PIN_KEY='tillitalk-parent-pin-v1';
+async function pinHash(value,salt){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(value),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:100000,hash:'SHA-256'},key,256);return Array.from(new Uint8Array(bits),x=>x.toString(16).padStart(2,'0')).join('');}
+function GrownUpGate({onUnlock}){
+ const [saved,setSaved]=useState(()=>readSaved(PIN_KEY,null));const [mode,setMode]=useState(saved?'unlock':'setup');const [pin,setPin]=useState('');const [confirm,setConfirm]=useState('');const [question,setQuestion]=useState('');const [response,setResponse]=useState('');const [error,setError]=useState('');const [busy,setBusy]=useState(false);
+ const normalize=v=>v.trim().toLowerCase();
+ async function submit(e){e.preventDefault();if(busy)return;setBusy(true);setError('');try{
+ if(mode==='unlock'||mode==='recover'){const lock=readSaved(PIN_KEY+'-attempts',{});if(Date.now()<(lock.until||0)){setError('Too many attempts. Try again in five minutes.');return;}const valid=mode==='unlock'?await pinHash(pin,saved.salt)===saved.pin:await pinHash(normalize(response),saved.salt)===saved.answer;if(!valid){const count=(lock.until?0:lock.count||0)+1;localStorage.setItem(PIN_KEY+'-attempts',JSON.stringify(count>=5?{until:Date.now()+300000}:{count}));setError('Incorrect answer. Please try again.');setPin('');setResponse('');return;}localStorage.removeItem(PIN_KEY+'-attempts');if(mode==='unlock'){onUnlock();return;}setMode('reset');setPin('');setConfirm('');return;}
+ if(!/^\d{4}$/.test(pin)||pin!==confirm){setError('Enter matching four-digit PINs.');return;}
+ if(mode==='setup'&&(!question.trim()||!response.trim())){setError('Enter a security question and answer.');return;}
+ const salt=mode==='reset'?saved.salt:Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');const record={salt,pin:await pinHash(pin,salt),question:mode==='reset'?saved.question:question.trim(),answer:mode==='reset'?saved.answer:await pinHash(normalize(response),salt)};localStorage.setItem(PIN_KEY,JSON.stringify(record));setSaved(record);onUnlock();
+ }catch{setError('Unable to verify or save your PIN. Please try again.');}finally{setBusy(false);}}
+ return <form className="tt-grownup" onSubmit={submit}><span className="tt-gate-lock" aria-hidden="true">🔒</span><h2>{mode==='setup'?'Grown-ups: create your PIN':mode==='recover'?'Forgot your PIN?':mode==='reset'?'Create a new PIN':'Parents only'}</h2>{mode!=='recover'&&<label>Four-digit PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength={4} pattern="[0-9]{4}" required value={pin} onChange={e=>setPin(e.target.value.replace(/[^0-9]/g,''))}/></label>}{['setup','reset'].includes(mode)&&<label>Confirm PIN<input type="password" inputMode="numeric" maxLength={4} pattern="[0-9]{4}" required value={confirm} onChange={e=>setConfirm(e.target.value.replace(/[^0-9]/g,''))}/></label>}{mode==='setup'&&<><p>Choose a private question your child cannot easily answer.</p><label>Security question<input required maxLength={150} placeholder="What was my first teacher's name?" value={question} onChange={e=>setQuestion(e.target.value)}/></label></>}{['setup','recover'].includes(mode)&&<label>{mode==='recover'?saved.question:'Private answer'}<input type="password" required maxLength={150} autoComplete="off" value={response} onChange={e=>setResponse(e.target.value)}/></label>}<p role="status">{error}</p><button className="primary" disabled={busy} type="submit">{mode==='unlock'?'Unlock':mode==='recover'?'Verify answer':'Save PIN'}</button>{['unlock','recover'].includes(mode)&&<button type="button" disabled={busy} onClick={()=>{setMode(mode==='unlock'?'recover':'unlock');setPin('');setResponse('');setError('');}}>{mode==='unlock'?'Forgot your PIN?':'Back to PIN'}</button>}</form>;
+}
+const TRIAL_KEY='tillitalk-trial-days-v1';
+function trialDays(){return readSaved(TRIAL_KEY,{});}
+function trialExpired(){const days=trialDays();return Object.keys(days).length>=3&&(!Object.hasOwn(days,localDay())||days[localDay()]>=1200000);}
 function DailyClock({remaining, allowance}){
   const fraction=Math.max(0,Math.min(1,remaining/Math.max(1,allowance)));
   const seconds=Math.ceil(remaining/1000);
@@ -180,9 +195,10 @@ export default function App(){
   const DEMO_MINUTES=20;
   const LIMITS_KEY="tillitalk-child-limits-v1";
   function dailyMinutes(child){const n=readSaved(LIMITS_KEY,{})[child];return FULL_ACCESS?([30,60,90,120,1440].includes(n)?n:60):DEMO_MINUTES;}
-function dailyRecord(child){child=FULL_ACCESS?child:'demo:'+child;const r=readSaved(DAILY_KEY,{})[child];return r?.day===localDay()?r:{day:localDay(),used:0,extra:0};}
-function saveDaily(child,r){child=FULL_ACCESS?child:'demo:'+child;const all=readSaved(DAILY_KEY,{});all[child]=r;localStorage.setItem(DAILY_KEY,JSON.stringify(all));}
-function remainingDaily(r,child){return Math.max(0,dailyMinutes(child)*60000+(FULL_ACCESS?(r.extra||0):0)-r.used);}
+function dailyRecord(child){if(!FULL_ACCESS)return {day:localDay(),used:trialDays()[localDay()]||0,extra:0};const r=readSaved(DAILY_KEY,{})[child];return r?.day===localDay()?r:{day:localDay(),used:0,extra:0};}
+function saveDaily(child,r){if(!FULL_ACCESS){const days=trialDays();if(!Object.hasOwn(days,r.day)&&Object.keys(days).length>=3)return;days[r.day]=Math.min(1200000,r.used);localStorage.setItem(TRIAL_KEY,JSON.stringify(days));return;}const all=readSaved(DAILY_KEY,{});all[child]=r;localStorage.setItem(DAILY_KEY,JSON.stringify(all));}
+function remainingDaily(r,child){if(!FULL_ACCESS&&trialExpired())return 0;return Math.max(0,dailyMinutes(child)*60000+(FULL_ACCESS?(r.extra||0):0)-r.used);}
+
 
   useEffect(()=>{
     if(!billing)return;
@@ -736,7 +752,7 @@ useEffect(() => {
     function tick(){
       const now=performance.now();const elapsed=Math.max(0,now-last);last=now;
       const r=dailyRecord(activeChildId);
-      if(running && remainingDaily(r,activeChildId)>0){r.used+=Math.min(elapsed,remainingDaily(r,activeChildId));saveDaily(activeChildId,r);}
+      if(running && elapsed>0 && remainingDaily(r,activeChildId)>0){r.used+=Math.min(elapsed,remainingDaily(r,activeChildId));saveDaily(activeChildId,r);}
       setDaily(r);
       running=page==='play' && !!current && !parentMilestone && !document.hidden;
     }
@@ -787,19 +803,8 @@ useEffect(() => {
 
   useEffect(()=>{
     if(page!=='greeting' || !activeChildId)return;
-    let live=true, timer; const go=()=>{if(live)setPage('play');};
-    const watchdog=setTimeout(go,8000);
-    speak('Hi! Ready to learn?', 'en', ()=>{if(live)timer=setTimeout(go,1200);}, '/audio/nova-feedback/greeting.mp3');
-    return ()=>{live=false;clearTimeout(timer);clearTimeout(watchdog);stopVoice();};
+    const timer=setTimeout(()=>setPage('play'),1800);return ()=>clearTimeout(timer);
   },[page,activeChildId]);
-  useEffect(()=>{
-    if(page!=='break'||!dailyBlocked||!activeChildId)return;
-    const key='tillitalk-farewells-v1';const seen=readSaved(key,{});
-    if(seen[activeChildId]===localDay())return;
-    seen[activeChildId]=localDay();localStorage.setItem(key,JSON.stringify(seen));
-    speak('See you tomorrow!', 'en', undefined, '/audio/nova-feedback/farewell.mp3');
-    return ()=>stopVoice();
-  },[page,dailyBlocked,activeChildId]);
   function openEditor(item){setEditing(item?.id||null);setDraft(item?{...item,questions:item.questions.map(q=>({...q}))}:{id:id(),title:'',type:'image',questions:[newQuestion()]});setFile(null);setError('');setPage('edit');}
   function updateQuestion(qid,field,value){setDraft(d=>({...d,questions:d.questions.map(q=>q.id===qid?{...q,[field]:value}:q)}));}
   async function save(){if(!draft.title.trim()){setError('Please give this picture or video a title.');return;}if(!draft.questions.length||draft.questions.some(q=>!q.question.trim()||!q.answer.trim())){setError('Every question needs both a question and a correct answer.');return;}if(!editing&&!file){setError('Please choose a picture or video.');return;}try{if(file)await dbPut(draft.id,file);const entry={id:draft.id,title:draft.title.trim(),type:file?(file.type.startsWith('video/')?'video':'image'):draft.type,questions:draft.questions,url:undefined};setLibrary(old=>[...old.filter(x=>x.id!==entry.id),entry]);setPage('admin');setError('');}catch(e){setError('Could not save this file. Your browser storage may be full. Try a smaller video.');}}
@@ -915,12 +920,12 @@ return <div className="app">
         <button className="primary" type="button" disabled={!newChildName.trim()} onClick={()=>{addChild();setPage('home');}}>Add child</button>
         <button type="button" onClick={()=>setPage('home')}>Back home</button>
       </section>}
-      {page==='home'&&<section className="hero"><div className="hero-emoji">🐶 💬 🌟</div><h1>Let's talk!</h1><p>Look, listen, and make sentences with words.</p><div className="language-picker" hidden={!FULL_ACCESS}><label>Learning language <select value={learnerLanguage} onChange={e=>setLearnerLanguage(e.target.value)}>{languages.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label></div><div style={{margin:'14px 0'}}><button type="button" onClick={()=>setPage('profiles')}>{activeChild?`${activeChild.avatar} ${activeChild.name} · Switch child`:'🐻 Choose or add a child'}</button></div><button className="primary big" disabled={publicLoading} onClick={start}>{publicLoading?'Loading lessons…':'▶ Start learning'}</button>{publicError&&<p className="hint" role="status">{publicError}</p>}<div className="hint">{FULL_ACCESS?"Questions switch pictures after 1–2 turns, then revisit earlier pictures.":"Enjoy 20 minutes of free learning every day."}</div>{FULL_ACCESS&&activeChild&&<button onClick={openTimeSettings}>🔒 Grown-ups: learning time</button>}{!FULL_ACCESS&&<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button>}</section>}
+      {page==='home'&&<section className="hero"><div className="hero-emoji">🐶 💬 🌟</div><h1>Let's talk!</h1><p>Look, listen, and make sentences with words.</p><div className="language-picker" hidden={!FULL_ACCESS}><label>Learning language <select value={learnerLanguage} onChange={e=>setLearnerLanguage(e.target.value)}>{languages.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label></div><div style={{margin:'14px 0'}}><button type="button" onClick={()=>setPage('profiles')}>{activeChild?`${activeChild.avatar} ${activeChild.name} · Switch child`:'🐻 Choose or add a child'}</button></div><button className="primary big" disabled={publicLoading} onClick={start}>{publicLoading?'Loading lessons…':'▶ Start learning'}</button>{publicError&&<p className="hint" role="status">{publicError}</p>}<div className="hint">{FULL_ACCESS?"Questions switch pictures after 1–2 turns, then revisit earlier pictures.":"Enjoy 20 minutes on each of 3 free learning days."}</div>{FULL_ACCESS&&activeChild&&<button onClick={openTimeSettings}>🔒 Grown-ups: learning time</button>}{!FULL_ACCESS&&<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button>}</section>}
       {page==='greeting'&&<section className="hero"><div className="hero-emoji">🦊 🌟</div><h1>Hi, {activeChild?.name}!</h1><p>Ready to learn?</p><button className="primary" onClick={()=>setPage('play')}>Start learning →</button></section>}
       {page==='break'&&<section className="hero" style={{maxWidth:580,margin:'auto'}}>
-        <div className="hero-emoji">🦊 🌙 ⭐</div><h1>{FULL_ACCESS?'Time for a little break!':'Your 20 minutes are up for today'}</h1>
-        {dailyBlocked&&<h2>See you tomorrow, {activeChild?.name}!</h2>}<p>Wonderful learning today! Rest your eyes and stretch your legs.</p><p>⭐ Your learning progress is saved.</p>
-        {!FULL_ACCESS?<><p>Come back tomorrow, or ask a grown-up to purchase the full app.</p><button className="primary" onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button></>:!dailyBlocked?<button className="primary" onClick={()=>setPage('home')}>Back to learning</button>:<>
+        <div className="hero-emoji">🦊 🌙 ⭐</div><h1>{FULL_ACCESS?'Time for a little break!':(trialExpired()?'Your free trial has ended':'Your 20 minutes are up for today')}</h1>
+        {dailyBlocked&&(FULL_ACCESS||!trialExpired())&&<h2>See you tomorrow, {activeChild?.name}!</h2>}<p>Wonderful learning today! Rest your eyes and stretch your legs.</p><p>⭐ Your learning progress is saved.</p>
+        {!FULL_ACCESS?<><p>{trialExpired()?"Ask a grown-up to unlock Level 1 to continue learning.":"Come back tomorrow, or ask a grown-up to purchase the full app."}</p><button className="primary" onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button></>:!dailyBlocked?<button className="primary" onClick={()=>setPage('home')}>Back to learning</button>:<>
           <p>Come back tomorrow, or ask a grown-up.</p><button onClick={openTimeSettings}>🔒 More time options</button><button onClick={()=>{setBreakUnlocked(false);setPage('profiles');}}>Switch child</button>
           {!breakUnlocked?<GrownUpGate gate={breakGate} answer={breakAnswer} setAnswer={setBreakAnswer} onUnlock={()=>setBreakUnlocked(true)}/>:<button className="primary" onClick={()=>allowExtra(15)}>Allow 15 extra minutes</button>}
         </>}
