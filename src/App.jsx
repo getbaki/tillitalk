@@ -155,6 +155,7 @@ function GrownUpGate({onUnlock}){
 }
 const TRIAL_KEY='tillitalk-trial-days-v1';
 function trialDays(){return readSaved(TRIAL_KEY,{});}
+function registerTrialDay(day=localDay()){const days=trialDays();if(!Object.hasOwn(days,day)&&Object.keys(days).length<3){days[day]=0;localStorage.setItem(TRIAL_KEY,JSON.stringify(days));}return days;}
 function trialExpired(){const days=trialDays();return Object.keys(days).length>=3&&(!Object.hasOwn(days,localDay())||days[localDay()]>=1200000);}
 function DailyClock({remaining, allowance}){
   const fraction=Math.max(0,Math.min(1,remaining/Math.max(1,allowance)));
@@ -740,12 +741,13 @@ useEffect(() => {
   const [showSound,setShowSound]=useState(false);
   useEffect(()=>{setBreakUnlocked(false);setBreakAnswer('');},[page]);
   const remaining=remainingDaily(dailyRecord(activeChildId),activeChildId);
-  const dailyBlocked=!!activeChildId && remaining===0;
+  const dailyBlocked=(!FULL_ACCESS||!!activeChildId) && remaining===0;
   useEffect(()=>{
     setDaily(dailyRecord(activeChildId));setBreakUnlocked(false);setBreakAnswer('');
     setBreakGate({a:12+Math.floor(Math.random()*8),b:7+Math.floor(Math.random()*8)});
   },[activeChildId,FULL_ACCESS]);
   useEffect(()=>{
+    if(!FULL_ACCESS)return;
     if(!activeChildId)return;
     let last=performance.now();
     let running=page==='play' && !!current && !parentMilestone && !document.hidden;
@@ -760,6 +762,46 @@ useEffect(() => {
     document.addEventListener('visibilitychange',tick);window.addEventListener('pagehide',tick);
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('pagehide',tick);tick();};
   },[activeChildId,page,!!current,parentMilestone,FULL_ACCESS]);
+  // Free allowance is shared across profiles and counts all foreground app time.
+  useEffect(()=>{
+    if(FULL_ACCESS)return;
+    let last=Date.now(), running=!document.hidden, day=localDay();
+    if(running)registerTrialDay(day);
+    function tick(event){
+      const now=Date.now(), today=localDay();
+      if(running){
+        const days=registerTrialDay(day);
+        if(Object.hasOwn(days,day)){
+          const midnight=new Date(now);midnight.setHours(0,0,0,0);
+          const end=day===today?now:Math.min(now,midnight.getTime());
+          days[day]=Math.min(1200000,(days[day]||0)+Math.max(0,end-last));
+          localStorage.setItem(TRIAL_KEY,JSON.stringify(days));
+        }
+      }
+      const visible=!document.hidden&&event?.type!=='pagehide';
+      if(visible){
+        const days=registerTrialDay(today);
+        if(running&&day!==today&&Object.hasOwn(days,today)){
+          const midnight=new Date(now);midnight.setHours(0,0,0,0);
+          days[today]=Math.min(1200000,(days[today]||0)+Math.max(0,now-Math.max(last,midnight.getTime())));
+          localStorage.setItem(TRIAL_KEY,JSON.stringify(days));
+        }
+      }
+      day=today;last=now;running=visible;
+      setDaily(dailyRecord(activeChildId));
+    }
+    tick();
+    const timer=setInterval(tick,1000);
+    document.addEventListener('visibilitychange',tick);
+    window.addEventListener('pagehide',tick);window.addEventListener('pageshow',tick);window.addEventListener('focus',tick);
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('pagehide',tick);window.removeEventListener('pageshow',tick);window.removeEventListener('focus',tick);};
+  },[FULL_ACCESS]);
+  useEffect(()=>{
+    if(!FULL_ACCESS&&dailyBlocked&&page!=='purchase'&&page!=='break'){
+      stopVoice();setCelebration('');setHintVisible(false);setIntro(false);setPage('break');
+    }
+    if(!FULL_ACCESS&&!dailyBlocked&&page==='break')setPage('home');
+  },[FULL_ACCESS,dailyBlocked,page]);
   useEffect(()=>{
     if(dailyBlocked && page==='play'){stopVoice();setCelebration('');setHintVisible(false);setPage('break');}
   },[dailyBlocked,page]);
@@ -897,16 +939,16 @@ return <div className="app">
       className="tillitalk-brand-logo"
     />
   </button>
- <span style={{background:"#eee3fa",color:"#7952a3",borderRadius:20,padding:"5px 10px",fontWeight:700,fontSize:14,whiteSpace:"nowrap"}}>{FULL_ACCESS?'Level 1':'Free demo'}</span>
+ <span style={{background:"#eee3fa",color:"#7952a3",borderRadius:20,padding:"5px 10px",fontWeight:700,fontSize:14,whiteSpace:"nowrap"}}>{FULL_ACCESS?'Level 1':`Free demo · Day ${Math.min(3,Math.max(1,Object.keys(trialDays()).length))} of 3`}</span>
  <nav>
-  {activeChild && ['home','play','break'].includes(page) && <DailyClock remaining={remaining} allowance={dailyMinutes(activeChildId)*60000+(FULL_ACCESS?(dailyRecord(activeChildId).extra||0):0)}/>}
+  {(!FULL_ACCESS||activeChild) && ['home','play','break','profiles','greeting'].includes(page) && <DailyClock remaining={remaining} allowance={dailyMinutes(activeChildId)*60000+(FULL_ACCESS?(dailyRecord(activeChildId).extra||0):0)}/>}
   <button onClick={()=>setPage('home')}>Home</button>
   <button aria-label={musicOn?'Turn music off':'Turn music on'} aria-pressed={musicOn} onClick={()=>setMusicOn(v=>!v)}>{musicOn?'🎵':'🔇'}</button>
   <button hidden onClick={()=>setPage('admin')}>Pictures & Admin</button>
 </nav>
 </header>
     <main>
-      {page==='profiles'&&<section className="hero" style={{maxWidth:580,margin:'auto'}}>
+      {page==='profiles'&&(FULL_ACCESS||!dailyBlocked)&&<section className="hero" style={{maxWidth:580,margin:'auto'}}>
         <h1>🦊 Who is learning today?</h1>
         <p>Choose your own animal and nickname. Everyone's progress stays separate on this device.</p>
         <div style={{display:'flex',gap:10,flexWrap:'wrap',justifyContent:'center',marginBottom:20}}>
@@ -920,8 +962,8 @@ return <div className="app">
         <button className="primary" type="button" disabled={!newChildName.trim()} onClick={()=>{addChild();setPage('home');}}>Add child</button>
         <button type="button" onClick={()=>setPage('home')}>Back home</button>
       </section>}
-      {page==='home'&&<section className="hero"><div className="hero-emoji">🐶 💬 🌟</div><h1>Let's talk!</h1><p>Look, listen, and make sentences with words.</p><div className="language-picker" hidden={!FULL_ACCESS}><label>Learning language <select value={learnerLanguage} onChange={e=>setLearnerLanguage(e.target.value)}>{languages.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label></div><div style={{margin:'14px 0'}}><button type="button" onClick={()=>setPage('profiles')}>{activeChild?`${activeChild.avatar} ${activeChild.name} · Switch child`:'🐻 Choose or add a child'}</button></div><button className="primary big" disabled={publicLoading} onClick={start}>{publicLoading?'Loading lessons…':'▶ Start learning'}</button>{publicError&&<p className="hint" role="status">{publicError}</p>}<div className="hint">{FULL_ACCESS?"Questions switch pictures after 1–2 turns, then revisit earlier pictures.":"Enjoy 20 minutes on each of 3 free learning days."}</div>{FULL_ACCESS&&activeChild&&<button onClick={openTimeSettings}>🔒 Grown-ups: learning time</button>}{!FULL_ACCESS&&<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button>}</section>}
-      {page==='greeting'&&<section className="hero"><div className="hero-emoji">🦊 🌟</div><h1>Hi, {activeChild?.name}!</h1><p>Ready to learn?</p><button className="primary" onClick={()=>setPage('play')}>Start learning →</button></section>}
+      {page==='home'&&(FULL_ACCESS||!dailyBlocked)&&<section className="hero"><div className="hero-emoji">🐶 💬 🌟</div><h1>Let's talk!</h1><p>Look, listen, and make sentences with words.</p><div className="language-picker" hidden={!FULL_ACCESS}><label>Learning language <select value={learnerLanguage} onChange={e=>setLearnerLanguage(e.target.value)}>{languages.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label></div><div style={{margin:'14px 0'}}><button type="button" onClick={()=>setPage('profiles')}>{activeChild?`${activeChild.avatar} ${activeChild.name} · Switch child`:'🐻 Choose or add a child'}</button></div><button className="primary big" disabled={publicLoading} onClick={start}>{publicLoading?'Loading lessons…':'▶ Start learning'}</button>{publicError&&<p className="hint" role="status">{publicError}</p>}<div className="hint">{FULL_ACCESS?"Questions switch pictures after 1–2 turns, then revisit earlier pictures.":"Enjoy 20 minutes of app time on each of 3 days you open TilliTalk."}</div>{FULL_ACCESS&&activeChild&&<button onClick={openTimeSettings}>🔒 Grown-ups: learning time</button>}{!FULL_ACCESS&&<button onClick={()=>{setBreakUnlocked(false);setBreakAnswer('');setPage('purchase');}}>Grown-ups: unlock Level 1</button>}</section>}
+      {page==='greeting'&&(FULL_ACCESS||!dailyBlocked)&&<section className="hero"><div className="hero-emoji">🦊 🌟</div><h1>Hi, {activeChild?.name}!</h1><p>Ready to learn?</p><button className="primary" onClick={()=>setPage('play')}>Start learning →</button></section>}
       {page==='break'&&<section className="hero" style={{maxWidth:580,margin:'auto'}}>
         <div className="hero-emoji">🦊 🌙 ⭐</div><h1>{FULL_ACCESS?'Time for a little break!':(trialExpired()?'Your free trial has ended':'Your 20 minutes are up for today')}</h1>
         {dailyBlocked&&(FULL_ACCESS||!trialExpired())&&<h2>See you tomorrow, {activeChild?.name}!</h2>}<p>Wonderful learning today! Rest your eyes and stretch your legs.</p><p>⭐ Your learning progress is saved.</p>
